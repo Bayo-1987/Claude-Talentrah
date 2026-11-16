@@ -6,6 +6,7 @@ import { TextArea } from "@/components/ui/text-area";
 import { ADMIN_MESSAGE_KINDS, ADMIN_SEGMENT_KEYS, NOTIFICATION_LIMITS } from "@/lib/notifications/contract";
 import { initialMessageActionState } from "./state";
 import type { MessageAction } from "./action-form";
+import { CountryMultiSelect } from "./country-multiselect";
 import { CONSENT_LINE_HELP, CONSENT_LINE_SAMPLES, KIND_HELP, KIND_LABEL, QUIET_HOURS_SENTENCE, switchedOffReason } from "./texts";
 
 const SEGMENT_LABEL: Record<string, string> = {
@@ -15,7 +16,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   verified_employers: "Verified employers",
   inactive_seekers: "Job seekers who have not visited lately",
   signed_up_since: "People who signed up since a date",
-  country: "People in one country",
+  country: "People in the countries I choose",
   self_test: "Only me (a test)",
 };
 
@@ -71,7 +72,7 @@ export function ComposeForm({ action, promotionsOn, emailOn }: { action: Message
         <select name="segmentDays" className={box} defaultValue="30"><option value="30">30</option><option value="60">60</option><option value="90">90</option></select>
       </label>
       <label className={lab}>Date (only for “signed up since”)<input name="segmentSince" type="date" className={box} /></label>
-      <label className={lab}>Country (only for “one country”)<input name="segmentCountry" className={box} /></label>
+      <CountryMultiSelect />
       <label className={lab}>
         Consent line (required for a promotion)
         <input name="consentLine" className={box} />

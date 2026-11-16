@@ -343,7 +343,10 @@ export type EmailPreferencesNotificationColumns = {
 export type AdminSegmentParams = {
   days?: 30 | 60 | 90;
   since?: string;
+  /** The old single-country key: read as a list of one. New messages use `countries`. */
   country?: string;
+  /** A list of country names, with "No country set" and "Other" as entries of their own (migration 0280). */
+  countries?: string[];
 };
 
 export type AdminMessageRow = {

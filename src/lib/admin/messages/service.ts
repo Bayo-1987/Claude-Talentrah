@@ -20,6 +20,7 @@ import {
 } from "@/lib/notifications/contract";
 import { NotificationDbError } from "@/lib/notifications/contract-db";
 import { requireHolder, type AdminActor } from "./actor";
+import { MESSAGE_COUNTRY_ENTRIES, isMessageCountryEntry } from "./countries";
 import { MessagingError } from "./errors";
 import type { ChannelCounts, EmailLimits, MessagingReads } from "./reads";
 import type { MessagingRpcs } from "./rpcs";
@@ -99,6 +100,17 @@ export function validateCompose(input: ComposeInput): void {
   if (input.channels.some((c) => !NOTIFICATION_CHANNELS.includes(c))) throw invalid("unknown channel");
   if (!ADMIN_SEGMENT_KEYS.includes(input.segmentKey)) throw invalid("unknown audience");
   if (input.kind === "promotion" && (input.consentLine ?? "").trim() === "") throw invalid("a promotion needs its consent line");
+  // The countries belong to the countries audience and nothing else. A new message names them in `countries` (what the form posts, each spelled exactly as listed, none twice); the old
+  // single `country` key is read by the database for old rows but is not accepted for a new message. The database also checks (22023), and matches without regard to case or padding.
+  const params = input.segmentParams ?? {};
+  if (input.segmentKey === "country") {
+    const list = params.countries;
+    if (params.country !== undefined) throw invalid("choose the countries from the list");
+    if (!Array.isArray(list) || list.length < 1) throw invalid("choose at least one country");
+    if (list.length > MESSAGE_COUNTRY_ENTRIES.length || list.some((c) => !isMessageCountryEntry(c)) || new Set(list).size !== list.length) throw invalid("choose the countries from the list, each once");
+  } else if (params.countries !== undefined || params.country !== undefined) {
+    throw invalid("countries only apply to the countries audience");
+  }
 }
 
 export function createMessagingService(deps: MessagingDeps) {
