@@ -9,6 +9,7 @@
 import { absoluteUrl } from "@/lib/seo/site";
 import { escEmail, emailButton, emailParagraph, renderBrandedEmail } from "@/lib/email/layout";
 import { unsubscribeHeaders } from "@/lib/email/unsubscribe";
+import { COMPANY_ADDRESS_LINE } from "@/lib/email/company";
 import { LOW_RATE_REMAINING, type MassSendIdentity } from "@/lib/email/mass-send-config";
 
 export type MassStream = "announcements" | "promotions";
@@ -86,8 +87,10 @@ export function buildMassEmail(input: BuildMassEmailInput): MassEmail {
     .filter(Boolean)
     .join("\n");
 
+  // The consent line (promotions), then the company's postal address, then the unsubscribe link: the order is pinned by tests/email/footer-address.test.tsx.
   const footerHtml = [
     consent ? `${escEmail(consent)}<br>` : "",
+    `${escEmail(COMPANY_ADDRESS_LINE)}<br>`,
     `<a href="${escEmail(unsubscribeUrl)}">Unsubscribe from ${streamName} emails</a>`,
   ].join("");
 
@@ -98,6 +101,7 @@ export function buildMassEmail(input: BuildMassEmailInput): MassEmail {
     linkUrl ? `${linkUrl}\n` : "",
     "—",
     consent,
+    COMPANY_ADDRESS_LINE,
     `Unsubscribe from ${streamName} emails: ${unsubscribeUrl}`,
   ]
     .filter((line, i, all) => !(line === "" && all[i - 1] === ""))
