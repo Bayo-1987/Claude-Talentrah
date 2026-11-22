@@ -1,4 +1,5 @@
 import { describeMatchConfidence } from "@/lib/match-tier";
+import { COMPANY_ADDRESS_LINE } from "@/lib/email/company";
 import { absoluteUrl } from "@/lib/seo/site";
 import { emailButton, emailHeadline, emailLabel, emailParagraph, renderBrandedEmail } from "@/lib/email/layout";
 import type { DigestJob } from "./select";
@@ -131,6 +132,7 @@ export function buildDigestEmail(params: {
     "",
     "— Farah",
     "",
+    COMPANY_ADDRESS_LINE,
     `Don't want these? Unsubscribe: ${unsubscribeUrl}`,
   ].join("\n");
 
@@ -157,7 +159,7 @@ export function buildDigestEmail(params: {
     emailParagraph("— Farah"),
   ].join("\n");
 
-  const footerHtml = `Don't want these? <a href="${esc(unsubscribeUrl)}" style="color:#6b4a3a;">Unsubscribe</a>.`;
+  const footerHtml = `${esc(COMPANY_ADDRESS_LINE)}<br>Don't want these? <a href="${esc(unsubscribeUrl)}" style="color:#6b4a3a;">Unsubscribe</a>.`;
 
   const html = renderBrandedEmail({ bodyHtml, footerHtml });
 
