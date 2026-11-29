@@ -2,6 +2,7 @@
  * Every admin and promotional email carries the company's postal address, one constant (src/lib/email/company.ts), above the unsubscribe link: announcements and promotions both, html and text, and the
  * operator's own test copy (it goes through the same builder). The privacy page reads the same constant and its rendered text must not change by a character. No hand-written module factory.
  */
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createElement } from "react";
@@ -20,7 +21,7 @@ afterEach(() => {
   delete process.env.MASS_EMAIL_FROM;
 });
 
-const ADDRESS = "Talentrah Technologies Ltd, JF4, Sky Memorial Complex, Zone 5, Wuse, Abuja, Nigeria";
+const ADDRESS = "Talentrah is built by Zimcrest Technologies, JF4, Sky Memorial Complex, Zone 5, Wuse, Abuja, Nigeria";
 const base = { identity: { from: "Talentrah <announce@mail.example.test>", replyTo: null }, to: "zq7.one@example.test", subject: "S", body: "Hello.\n\nSecond paragraph.", linkPath: null, firstName: "Ada" };
 const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 const plain = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/\s+/g, " ");
@@ -28,6 +29,20 @@ const plain = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&quot;/g,
 describe("the constant", () => {
   it("is exactly the confirmed address (the value, not just the code that reads it)", () => {
     expect(COMPANY_ADDRESS_LINE).toBe(ADDRESS);
+  });
+});
+
+describe("the registered name", () => {
+  it('the footer says "Zimcrest Technologies" and never "Talentrah Technologies" (the constant, both streams, html and text)', () => {
+    const copies = [COMPANY_ADDRESS_LINE];
+    for (const stream of ["announcements", "promotions"] as const) {
+      const e = buildMassEmail({ ...base, stream, unsubscribeToken: "tok-n", consentLine: stream === "promotions" ? "You opted in to promotions." : null });
+      copies.push(e.text, plain(e.html));
+    }
+    for (const copy of copies) {
+      expect(copy).toContain("Zimcrest Technologies");
+      expect(copy).not.toContain("Talentrah Technologies");
+    }
   });
 });
 
@@ -84,8 +99,12 @@ describe("one place", () => {
     expect(offenders).toEqual(["src/lib/email/company.ts"]);
   });
 
-  it("the privacy page's rendered text does not change by a character", () => {
+  it("the privacy page changes in ONE sentence (the registered name), and every other character of its text is as it was", () => {
     const text = plain(renderToStaticMarkup(createElement(PrivacyPolicyPage as never)));
-    expect(text).toContain("Talentrah is operated by Talentrah Technologies Ltd, JF4, Sky Memorial Complex, Zone 5, Wuse, Abuja, Nigeria. Information we collect");
+    expect(text).toContain("Talentrah is built and operated by Zimcrest Technologies, JF4, Sky Memorial Complex, Zone 5, Wuse, Abuja, Nigeria. Information we collect");
+    const rest = text.replace("Talentrah is built and operated by Zimcrest Technologies, JF4, Sky Memorial Complex, Zone 5, Wuse, Abuja, Nigeria.", "");
+    expect(rest).not.toBe(text);
+    // Pinned from the page as it was before the name change, with that one sentence cut out.
+    expect(createHash("sha256").update(rest).digest("hex")).toBe("b1405bc1e60962fe88636b1804b736ebea9dca5ce9b48fbeae1e01c812c860fa");
   });
 });
