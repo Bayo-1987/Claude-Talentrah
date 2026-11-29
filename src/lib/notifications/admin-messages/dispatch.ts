@@ -33,7 +33,7 @@ export type DispatchMessage = { id: string; kind: AdminMessageKind; title: strin
 
 export type DispatchPrefs = { pushEnabled: boolean; pushPromotions: boolean; emailPromotions: boolean };
 
-export type OpenClaim = { channel: NotificationChannel; claimedAt: string };
+export type OpenClaim = { userId: string; channel: NotificationChannel; claimedAt: string };
 
 export interface DispatchStore {
   getMessage(messageId: string): Promise<DispatchMessage | null>;
@@ -42,7 +42,7 @@ export interface DispatchStore {
   /** Push recipients with no push outcome yet. */
   queuedPush(messageId: string): Promise<string[]>;
   setPushOutcome(messageId: string, userIds: readonly string[], outcome: AdminRecipientOutcome): Promise<void>;
-  /** Claims for this message that are neither sent nor released. */
+  /** Claims for this message that are neither sent nor released. A push claim is listed only while the person's push outcome is still empty (the person is still queued). */
   openClaims(messageId: string): Promise<OpenClaim[]>;
   /** A person with no preference row is absent from the map. */
   prefs(userIds: readonly string[]): Promise<Map<string, DispatchPrefs>>;
@@ -71,7 +71,7 @@ export type DispatchResult = {
   status: DispatchStatus;
   inapp: { sent: number; failed: number; skipped: number; held: number };
   push: { sent: number; failed: number; skipped: number; held: number };
-  /** Held claims older than STALE_CLAIM_MS, counted failed when the message was finished. */
+  /** Held claims older than STALE_CLAIM_MS, each counted failed exactly once (in the push loop for push, at finish for in-app). */
   outcomeUnknown: number;
   remainingInapp: number;
   remainingPush: number;
@@ -126,6 +126,12 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
   const subject = messageId;
   let stop: Stop = null;
 
+  const overBudget = (): boolean => {
+    if (deps.now().getTime() - startedAt < budget) return false;
+    stop = "budget";
+    return true;
+  };
+
   const checkpoint = async (): Promise<boolean> => {
     if (!(await flagsOpen(deps, message))) {
       stop = "flag";
@@ -146,6 +152,7 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
       const prefs = message.kind === "promotion" ? await store.prefs(batch) : new Map<string, DispatchPrefs>();
       const gone = await store.unavailable(batch);
       for (const userId of batch) {
+        if (overBudget()) break;
         if (gone.has(userId) || (message.kind === "promotion" && prefs.get(userId)?.emailPromotions !== true)) {
           // Handled once, without a message: take the claim and hand it back, so the person is not queued again.
           const skippedClaim = await deps.claim({ p_user: userId, p_kind: "admin_message", p_subject: subject, p_channel: "inapp" }).catch(() => null);
@@ -157,7 +164,7 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
         try {
           claim = await deps.claim({ p_user: userId, p_kind: "admin_message", p_subject: subject, p_channel: "inapp" });
         } catch {
-          result.inapp.failed += 1;
+          // The database could not be asked: nothing was claimed, so nothing is counted and the person stays queued for the next run.
           continue;
         }
         if (claim.id === null) {
@@ -174,6 +181,7 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
         await deps.markSent({ p_id: claim.id }).catch(() => undefined);
         result.inapp.sent += 1;
       }
+      if (stop !== null) break;
     }
     if (result.inapp.sent + result.inapp.failed + result.inapp.skipped > 0) {
       await deps.recordProgress({ p_message: messageId, p_sent: result.inapp.sent, p_failed: result.inapp.failed, p_skipped: result.inapp.skipped });
@@ -187,9 +195,11 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
       if (!(await checkpoint())) break;
       const prefs = await store.prefs(batch);
       const gone = await store.unavailable(batch);
+      const heldClaims = new Map((await store.openClaims(messageId)).filter((c) => c.channel === "push").map((c) => [c.userId, c.claimedAt]));
       const outcomes = new Map<AdminRecipientOutcome, string[]>();
       const put = (outcome: AdminRecipientOutcome, userId: string) => outcomes.set(outcome, [...(outcomes.get(outcome) ?? []), userId]);
       for (const userId of batch) {
+        if (overBudget()) break;
         const pref = prefs.get(userId);
         if (gone.has(userId)) {
           put("skipped_deleted", userId);
@@ -203,17 +213,22 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
         const summary = await deps
           .deliverPush({ userId, kind: "admin_message", subject, url: message.link_path ?? "/dashboard", badge: null })
           .catch(() => null);
-        if (summary === null) {
-          put("failed", userId);
-          continue;
-        }
+        // deliverPush does not throw for a delivery problem; if it does, whether anything reached the person is unknown, so they are left queued (a repeat finds any open claim and treats it as held).
+        if (summary === null) continue;
         if (summary.skipped === "kill" || summary.skipped === "flag_off") {
           stop = "flag";
           break;
         }
         if (summary.skipped === "deleting") put("skipped_deleted", userId);
         else if (summary.sent > 0) put("sent", userId);
-        else if (summary.refusals.already_claimed > 0) result.push.held += 1;
+        else if (summary.refusals.already_claimed > 0) {
+          const claimedAt = heldClaims.get(userId);
+          if (claimedAt !== undefined && isStaleClaim(claimedAt, deps.now())) {
+            // An earlier attempt claimed this person more than STALE_CLAIM_MS ago and never recorded a result: counted failed, once, and reported as unknown. The claim itself is left alone.
+            put("failed", userId);
+            result.outcomeUnknown += 1;
+          } else result.push.held += 1;
+        }
         else if (summary.refusals.quiet_hours > 0) put("skipped_quiet_hours", userId);
         else if (summary.refusals.budget_cap > 0) put("skipped_cap", userId);
         else if (summary.devices === 0 || summary.refusals.device_unavailable > 0) put("skipped_inactive", userId);
@@ -243,15 +258,18 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
   const now = deps.now();
   const fresh = open.filter((c) => !isStaleClaim(c.claimedAt, now));
   const stale = open.filter((c) => isStaleClaim(c.claimedAt, now));
+  // A person who is still queued only because a fresh claim holds them is waiting, not unreached.
+  const heldPush = new Set(fresh.filter((c) => c.channel === "push").map((c) => c.userId));
+  const unreachedPush = wantsPush ? (await store.queuedPush(messageId)).filter((id) => !heldPush.has(id)).length : 0;
 
   if (stop === "flag") result.status = "stopped_flag";
   else if (stop === "key") result.status = "stopped_push_key";
-  else if (stop === "budget" || result.remainingInapp + result.remainingPush > 0) result.status = "budget_reached";
+  else if (stop === "budget" || result.remainingInapp + unreachedPush > 0) result.status = "budget_reached";
   else if (fresh.length > 0) result.status = "held_open_claims";
   else result.status = "settled";
 
   if (result.status === "settled" && finishWhenDone) {
-    result.outcomeUnknown = stale.length;
+    result.outcomeUnknown += stale.length;
     if (stale.length > 0) await deps.recordProgress({ p_message: messageId, p_sent: 0, p_failed: stale.length, p_skipped: 0 });
     try {
       await deps.finish(messageId);
@@ -262,7 +280,7 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
       result.status = "settled";
     }
   } else if (result.status === "settled") {
-    result.outcomeUnknown = stale.length;
+    result.outcomeUnknown += stale.length;
   }
   deps.log(`admin message ${messageId}: dispatch ${result.status}, in-app ${result.inapp.sent}/${result.inapp.failed}/${result.inapp.skipped}, push ${result.push.sent}/${result.push.failed}/${result.push.skipped}, unknown ${result.outcomeUnknown}`);
   return result;

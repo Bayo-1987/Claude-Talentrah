@@ -168,7 +168,9 @@ describe("flags", () => {
     w.behaviour.afterPush = () => w.advance(10_000);
     const r = await dispatchAdminMessage(w.deps, "m1", { budgetMs: 60_000 });
     expect(r.status).toBe("budget_reached");
-    expect(r.remainingPush).toBe(1);
+    // Ten seconds per person against a sixty second budget: six people are reached (the check is per person, so it stops mid-batch), the other twenty stay queued.
+    expect(r.push.sent).toBe(6);
+    expect(r.remainingPush).toBe(DISPATCH_BATCH_SIZE + 1 - 6);
     expect(r.finished).toBe(false);
   });
 });
@@ -240,5 +242,83 @@ describe("held claims and STALE_CLAIM_MS", () => {
     await dispatchAdminMessage(w.deps, "m1");
     expect(w.log.releases).toEqual([]);
     expect(w.ledger[0].released).toBe(false);
+  });
+});
+
+describe("review fixes", () => {
+  it("a held PUSH claim at 14:59 stays held and blocks finish: the person stays queued, no outcome, nothing counted", async () => {
+    const w = makeWorld({ channels: ["push"], users: ["u1", "u2"] });
+    w.ledgerAwarePush();
+    w.addOpenClaim("u1", "push", STALE_CLAIM_MS - 1000);
+    const r = await dispatchAdminMessage(w.deps, "m1");
+    expect(r.status).toBe("held_open_claims");
+    expect(w.pushOutcome.get("u1")).toBeNull();
+    expect(w.pushOutcome.get("u2")).toBe("sent");
+    expect(r.push.held).toBe(1);
+    expect(r.outcomeUnknown).toBe(0);
+    expect(w.log.finishes).toBe(0);
+  });
+  it("a held PUSH claim at 15:01 gets outcome failed, counts once as outcome unknown (not again at finish), and the message finishes", async () => {
+    const w = makeWorld({ channels: ["push"], users: ["u1", "u2"] });
+    w.ledgerAwarePush();
+    w.addOpenClaim("u1", "push", STALE_CLAIM_MS + 1000);
+    const r = await dispatchAdminMessage(w.deps, "m1");
+    expect(w.pushOutcome.get("u1")).toBe("failed");
+    expect(r).toMatchObject({ finished: true, status: "finished", outcomeUnknown: 1 });
+    expect(w.progress).toEqual([{ sent: 1, failed: 1, skipped: 0 }]);
+    expect(w.log.releases).toEqual([]);
+  });
+  it("a held push claim, once it turns stale, is resolved by the next run (Continue) and the message then finishes", async () => {
+    const w = makeWorld({ channels: ["push"], users: ["u1"] });
+    w.ledgerAwarePush();
+    w.addOpenClaim("u1", "push", STALE_CLAIM_MS - 1000);
+    expect((await dispatchAdminMessage(w.deps, "m1")).status).toBe("held_open_claims");
+    w.advance(2000);
+    const again = await dispatchAdminMessage(w.deps, "m1");
+    expect(again).toMatchObject({ finished: true, outcomeUnknown: 1 });
+    expect(w.pushOutcome.get("u1")).toBe("failed");
+  });
+  it("the budget is checked before every person in the push loop, not only between batches", async () => {
+    const w = makeWorld({ channels: ["push"], users: ["u1", "u2", "u3", "u4", "u5"] });
+    w.behaviour.afterPush = () => w.advance(30_000);
+    const r = await dispatchAdminMessage(w.deps, "m1", { budgetMs: 60_000 });
+    expect(w.log.pushRequests.map((q) => q.userId)).toEqual(["u1", "u2"]);
+    expect(r.status).toBe("budget_reached");
+    expect(r.remainingPush).toBe(3);
+    expect(r.push.sent).toBe(2);
+    expect([...w.pushOutcome.values()]).toEqual(["sent", "sent", null, null, null]);
+    expect(w.log.finishes).toBe(0);
+  });
+  it("the budget is checked before every person in-app too", async () => {
+    const w = makeWorld({ channels: ["inapp"], users: ["u1", "u2", "u3"] });
+    w.behaviour.onWrite = () => w.advance(40_000);
+    const r = await dispatchAdminMessage(w.deps, "m1", { budgetMs: 60_000 });
+    expect(w.inbox).toHaveLength(2);
+    expect(r.status).toBe("budget_reached");
+  });
+  it("a claim call that throws is not counted in progress and leaves the person queued: Continue twice leaves the counts unchanged", async () => {
+    const w = makeWorld({ channels: ["inapp"], users: ["u1", "u2"] });
+    w.behaviour.claimThrows = true;
+    const first = await dispatchAdminMessage(w.deps, "m1");
+    const second = await dispatchAdminMessage(w.deps, "m1");
+    expect(w.progress).toEqual([]);
+    expect(first.inapp).toEqual({ sent: 0, failed: 0, skipped: 0, held: 0 });
+    expect(second.inapp).toEqual(first.inapp);
+    expect(second.remainingInapp).toBe(2);
+    expect(w.log.finishes).toBe(0);
+    w.behaviour.claimThrows = false;
+    const third = await dispatchAdminMessage(w.deps, "m1");
+    expect(third).toMatchObject({ finished: true });
+    expect(w.inbox).toHaveLength(2);
+  });
+  it("a push delivery that throws is left queued and not counted", async () => {
+    const w = makeWorld({ channels: ["push"], users: ["u1"] });
+    w.behaviour.push = () => {
+      throw new Error("boom");
+    };
+    const r = await dispatchAdminMessage(w.deps, "m1");
+    expect(w.pushOutcome.get("u1")).toBeNull();
+    expect(w.progress).toEqual([]);
+    expect(r.push.failed).toBe(0);
   });
 });

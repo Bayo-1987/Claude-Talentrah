@@ -51,7 +51,11 @@ export function makeWorld(
     queuedInapp: async () => users.filter((u) => !ledger.some((l) => l.user === u && l.channel === "inapp")),
     queuedPush: async () => users.filter((u) => pushOutcome.get(u) === null),
     setPushOutcome: async (_id, ids, outcome) => ids.forEach((u) => pushOutcome.set(u, outcome)),
-    openClaims: async (): Promise<OpenClaim[]> => ledger.filter((l) => !l.sent && !l.released).map((l) => ({ channel: l.channel, claimedAt: l.claimedAt.toISOString() })),
+    // Mirrors the real query: a push claim is listed only while the person's push outcome is empty.
+    openClaims: async (): Promise<OpenClaim[]> =>
+      ledger
+        .filter((l) => !l.sent && !l.released && (l.channel !== "push" || pushOutcome.get(l.user) === null))
+        .map((l) => ({ userId: l.user, channel: l.channel, claimedAt: l.claimedAt.toISOString() })),
     prefs: async (ids) => new Map(ids.flatMap((u) => (opts.prefs && u in opts.prefs ? (opts.prefs[u] ? [[u, opts.prefs[u]!] as const] : []) : [[u, { pushEnabled: true, pushPromotions: true, emailPromotions: true }] as const]))),
     unavailable: async (ids) => new Set(ids.filter((u) => gone.has(u))),
   };
@@ -101,7 +105,17 @@ export function makeWorld(
     log: () => undefined,
   };
 
+  /** A push sender that behaves like the ledger: a person with an open push claim is refused as already_claimed, anyone else is sent to and their claim is closed. */
+  const ledgerAwarePush = () => {
+    behaviour.push = (request) => {
+      if (ledger.some((l) => l.user === request.userId && l.channel === "push" && !l.released)) return emptyPush({ sent: 0, suppressed: 1, refusals: { quiet_hours: 0, budget_cap: 0, device_unavailable: 0, already_claimed: 1 } });
+      ledger.push({ id: `p${(seq += 1)}`, user: request.userId, channel: "push", claimedAt: clock, sent: true, released: false });
+      return emptyPush();
+    };
+  };
+
   return {
+    ledgerAwarePush,
     message,
     deps,
     ledger,

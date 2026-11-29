@@ -47,9 +47,12 @@ export function dispatchStoreFromClient(client: NotificationClient): DispatchSto
       if (error) fail("record the push outcomes");
     },
     async openClaims(messageId) {
-      const { data, error } = await deliveriesTable(client).select("channel, claimed_at").eq("subject_id", messageId).eq("kind", "admin_message").is("sent_at", null).is("released_at", null);
+      const { data, error } = await deliveriesTable(client).select("user_id, channel, claimed_at").eq("subject_id", messageId).eq("kind", "admin_message").is("sent_at", null).is("released_at", null);
       if (error) fail("read the open claims");
-      return ((data ?? []) as { channel: "inapp" | "push" | "email"; claimed_at: string }[]).map((r) => ({ channel: r.channel, claimedAt: r.claimed_at }));
+      const rows = (data ?? []) as { user_id: string; channel: "inapp" | "push" | "email"; claimed_at: string }[];
+      // A push claim counts only while the person's push outcome is empty: once a result is recorded the claim is history.
+      const stillQueued = new Set(await this.queuedPush(messageId));
+      return rows.filter((r) => r.channel !== "push" || stillQueued.has(r.user_id)).map((r) => ({ userId: r.user_id, channel: r.channel, claimedAt: r.claimed_at }));
     },
     async prefs(userIds) {
       const out = new Map<string, DispatchPrefs>();
