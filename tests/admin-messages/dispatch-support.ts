@@ -1,0 +1,119 @@
+import type { AdminRecipientOutcome, ClaimNotificationArgs, ClaimNotificationResult, NotificationChannel } from "@/lib/notifications/contract";
+import type { DeliverRequest, DeliverSummary } from "@/lib/notifications/push/deliver";
+import type { DispatchDeps, DispatchMessage, DispatchPrefs, DispatchStore, OpenClaim } from "@/lib/notifications/admin-messages/dispatch";
+
+/** An in-memory world for the dispatcher: a ledger with the open-key rule, an inbox, recipients, preferences and a scripted push result. */
+export type Ledger = { id: string; user: string; channel: NotificationChannel; claimedAt: Date; sent: boolean; released: boolean };
+
+export function emptyPush(over: Partial<DeliverSummary> = {}): DeliverSummary {
+  return { skipped: null, devices: 1, sent: 1, released: 0, revoked: 0, suppressed: 0, refusals: { quiet_hours: 0, budget_cap: 0, device_unavailable: 0, already_claimed: 0 }, stopped: false, ...over };
+}
+
+export function makeWorld(
+  opts: {
+    users?: string[];
+    channels?: NotificationChannel[];
+    kind?: "service_announcement" | "promotion";
+    prefs?: Record<string, DispatchPrefs | undefined>;
+    flagsOff?: string[];
+    start?: Date;
+  } = {},
+) {
+  const users = opts.users ?? ["u1", "u2"];
+  const message: DispatchMessage = {
+    id: "m1",
+    kind: opts.kind ?? "service_announcement",
+    title: "Title",
+    body: "Body",
+    link_path: "/dashboard",
+    channels: opts.channels ?? ["inapp", "push"],
+    status: "sending",
+  };
+  let clock = opts.start ?? new Date("2026-11-29T12:00:00Z");
+  const ledger: Ledger[] = [];
+  const inbox: Array<{ user: string; title: string }> = [];
+  const pushOutcome = new Map<string, AdminRecipientOutcome | null>(users.map((u) => [u, null]));
+  const progress: Array<{ sent: number; failed: number; skipped: number }> = [];
+  const flagsOff = new Set(opts.flagsOff ?? []);
+  const gone = new Set<string>();
+  const log = { finishes: 0, pushRequests: [] as DeliverRequest[], releases: [] as string[], flagReads: 0 };
+  const behaviour = {
+    inboxFails: false,
+    claimThrows: false,
+    push: ((): DeliverSummary => emptyPush()) as (request: DeliverRequest) => DeliverSummary,
+    afterPush: ((): void => undefined) as (userId: string) => void,
+    onWrite: ((): void => undefined) as (userId: string) => void,
+  };
+  let seq = 0;
+
+  const store: DispatchStore = {
+    getMessage: async () => ({ ...message }),
+    queuedInapp: async () => users.filter((u) => !ledger.some((l) => l.user === u && l.channel === "inapp")),
+    queuedPush: async () => users.filter((u) => pushOutcome.get(u) === null),
+    setPushOutcome: async (_id, ids, outcome) => ids.forEach((u) => pushOutcome.set(u, outcome)),
+    openClaims: async (): Promise<OpenClaim[]> => ledger.filter((l) => !l.sent && !l.released).map((l) => ({ channel: l.channel, claimedAt: l.claimedAt.toISOString() })),
+    prefs: async (ids) => new Map(ids.flatMap((u) => (opts.prefs && u in opts.prefs ? (opts.prefs[u] ? [[u, opts.prefs[u]!] as const] : []) : [[u, { pushEnabled: true, pushPromotions: true, emailPromotions: true }] as const]))),
+    unavailable: async (ids) => new Set(ids.filter((u) => gone.has(u))),
+  };
+
+  const claim = async (args: ClaimNotificationArgs): Promise<ClaimNotificationResult> => {
+    if (behaviour.claimThrows) throw new Error("db");
+    if (ledger.some((l) => l.user === args.p_user && l.channel === args.p_channel && !l.released)) return { id: null, refused: "already_claimed" };
+    const row: Ledger = { id: `c${(seq += 1)}`, user: args.p_user, channel: args.p_channel, claimedAt: clock, sent: false, released: false };
+    ledger.push(row);
+    return { id: row.id, refused: null };
+  };
+
+  const deps: DispatchDeps = {
+    store,
+    flags: async (key) => {
+      log.flagReads += 1;
+      return !flagsOff.has(key);
+    },
+    now: () => clock,
+    writeInbox: async (user, content) => {
+      behaviour.onWrite(user);
+      if (behaviour.inboxFails) throw new Error("insert");
+      inbox.push({ user, title: content.title });
+    },
+    claim,
+    release: async ({ p_id }) => {
+      log.releases.push(p_id);
+      const row = ledger.find((l) => l.id === p_id);
+      if (row) row.released = true;
+    },
+    markSent: async ({ p_id }) => {
+      const row = ledger.find((l) => l.id === p_id);
+      if (row) row.sent = true;
+    },
+    deliverPush: async (request) => {
+      log.pushRequests.push(request);
+      const out = behaviour.push(request);
+      behaviour.afterPush(request.userId);
+      return out;
+    },
+    recordProgress: async ({ p_sent, p_failed, p_skipped }) => void progress.push({ sent: p_sent, failed: p_failed, skipped: p_skipped }),
+    finish: async () => {
+      if (message.status !== "sending") throw new Error("invalid_state");
+      log.finishes += 1;
+      message.status = "sent";
+    },
+    log: () => undefined,
+  };
+
+  return {
+    message,
+    deps,
+    ledger,
+    inbox,
+    pushOutcome,
+    progress,
+    log,
+    behaviour,
+    gone,
+    flagsOff,
+    advance: (ms: number) => void (clock = new Date(clock.getTime() + ms)),
+    /** An open claim nobody finished: the process died between claim and mark. */
+    addOpenClaim: (user: string, channel: NotificationChannel, ageMs: number) => void ledger.push({ id: `o${(seq += 1)}`, user, channel, claimedAt: new Date(clock.getTime() - ageMs), sent: false, released: false }),
+  };
+}

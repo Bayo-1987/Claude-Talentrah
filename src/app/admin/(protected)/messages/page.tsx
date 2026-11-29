@@ -23,13 +23,13 @@ export default async function MessagesPage() {
       <MessagesIndexView switches={switches} messages={[]} limits={{ cap24h: 0, ceilingMonth: 0, sentLast24h: 0, sentThisMonth: 0 }} queued={0} canEditLimits={false} staleClaims={[]} setLimit={setLimitAction} resolveClaim={resolveClaimAction} />
     );
   } else {
-    const [messages, limits, staleClaims] = await Promise.all([service.list(actor), service.limits(actor), service.staleEmailClaims(actor)]);
+    const [messages, limits, staleClaims, staleDeliveryClaims] = await Promise.all([service.list(actor), service.limits(actor), service.staleEmailClaims(actor), service.staleDeliveryClaims(actor)]);
     let queued = 0;
     for (const m of messages.filter((x) => x.status === "sending" || x.status === "paused_email_cap" || x.status === "paused_email_ceiling")) {
       queued += (await service.channelCounts(actor, m.id)).queuedEmail;
     }
     view = (
-      <MessagesIndexView switches={switches} messages={messages} limits={limits} queued={queued} canEditLimits={admin.permissions.includes("operators")} staleClaims={staleClaims} setLimit={setLimitAction} resolveClaim={resolveClaimAction} />
+      <MessagesIndexView switches={switches} messages={messages} limits={limits} queued={queued} canEditLimits={admin.permissions.includes("operators")} staleClaims={staleClaims} staleDeliveryClaims={staleDeliveryClaims} nowMs={currentTimeMs()} setLimit={setLimitAction} resolveClaim={resolveClaimAction} />
     );
   }
 
@@ -47,4 +47,9 @@ export default async function MessagesPage() {
       {view}
     </Container>
   );
+}
+
+/** The clock, read outside the render function so the page stays pure for the linter. */
+function currentTimeMs(): number {
+  return new Date().getTime();
 }

@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { requirePermission } from "@/lib/admin/require-admin";
 import { getMessagingService, MessagingError, type AdminActor } from "@/lib/admin/messages";
 import { sendAdminMessageEmail } from "@/lib/notifications/admin-messages";
+import { dispatchAdminMessageReal } from "@/lib/notifications/admin-messages/dispatch-real";
 import {
   ADMIN_MESSAGE_KINDS,
   ADMIN_SEGMENT_KEYS,
@@ -201,8 +202,7 @@ export async function sendAction(_prev: MessageActionState, formData: FormData):
       return { status: "error", message: "Nothing was started. It may already have been sent, or a switch it needs is off.", targetId: id };
     }
     const message = await service.get(actor, id);
-    if (message?.channels.includes("email")) return done(id, await runEmail(id, actor));
-    return done(id, "Started.");
+    return done(id, await runChannels(id, actor, message?.channels ?? []));
   } catch (error) {
     return failed(id, error);
   }
@@ -217,14 +217,53 @@ export async function continueEmailAction(_prev: MessageActionState, formData: F
     if (!(await service.switches(actor)).sendPathOpen) return { status: "error", message: SWITCHED_OFF_NOTICE, targetId: id };
     const message = await service.get(actor, id);
     if (!message || message.status !== "sending") return { status: "error", message: "This message is not sending.", targetId: id };
-    return done(id, await runEmail(id, actor));
+    return done(id, await runChannels(id, actor, message.channels));
   } catch (error) {
     return failed(id, error);
   }
 }
 
-async function runEmail(id: string, actor: AdminActor): Promise<string> {
-  const result = await sendAdminMessageEmail(id);
+/** In-app and push first (they settle or stop), then email. An email-only message runs exactly as it always did. */
+async function runChannels(id: string, actor: AdminActor, channels: readonly string[]): Promise<string> {
+  const wantsEmail = channels.includes("email");
+  const wantsOther = channels.includes("inapp") || channels.includes("push");
+  if (!wantsOther) return wantsEmail ? runEmail(id, actor) : "Started.";
+  let sentence = "";
+  let settled = false;
+  try {
+    const result = await dispatchAdminMessageReal(id, { finishWhenDone: !wantsEmail });
+    settled = result.status === "settled" || result.status === "finished";
+    sentence = dispatchSentence(result);
+  } catch {
+    sentence = "In-app and push delivery did not run. Use Continue sending to try again.";
+  }
+  if (!wantsEmail) return sentence;
+  return `${sentence} ${await runEmail(id, actor, { finishWhenDone: settled })}`;
+}
+
+function dispatchSentence(r: Awaited<ReturnType<typeof dispatchAdminMessageReal>>): string {
+  const counts = `in-app ${r.inapp.sent} sent, push ${r.push.sent} sent, ${r.inapp.skipped + r.push.skipped} skipped, ${r.inapp.failed + r.push.failed} failed`;
+  const unknown = r.outcomeUnknown > 0 ? ` Outcome unknown: ${r.outcomeUnknown}.` : "";
+  switch (r.status) {
+    case "finished":
+      return `In-app and push finished: ${counts}.${unknown}`;
+    case "settled":
+      return `In-app and push done: ${counts}.${unknown}`;
+    case "held_open_claims":
+      return `In-app and push stopped short: ${counts}. Some deliveries from an earlier attempt are still open and are left alone.`;
+    case "budget_reached":
+      return `In-app and push paused to stay within time: ${counts}, ${r.remainingInapp + r.remainingPush} still queued. Use Continue sending.`;
+    case "stopped_flag":
+      return `In-app and push stopped because a switch it needs was turned off (${counts}).`;
+    case "stopped_push_key":
+      return `Push stopped: the push service refused our key (${counts}).`;
+    default:
+      return "In-app and push: nothing to do.";
+  }
+}
+
+async function runEmail(id: string, actor: AdminActor, options?: { finishWhenDone: boolean }): Promise<string> {
+  const result = options ? await sendAdminMessageEmail(id, options) : await sendAdminMessageEmail(id);
   const counts = `${result.sent} sent, ${result.skipped} skipped, ${result.remainingQueued} still queued`;
   switch (result.status) {
     case "finished":

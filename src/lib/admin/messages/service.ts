@@ -234,6 +234,17 @@ export function createMessagingService(deps: MessagingDeps) {
       return viaDatabase(() => rpcs.staleNotificationClaims({ p_channel: "email", p_older_than: `${STALE_CLAIM_MIN_AGE_MINUTES} minutes` }));
     },
 
+    /** Open push and in-app claims older than the minimum age, for the read-only panel. There is no resolve for these (it would need a migration). */
+    async staleDeliveryClaims(actor: AdminActor): Promise<StaleClaimRow[]> {
+      requireHolder(actor, "user_messaging");
+      const older = `${STALE_CLAIM_MIN_AGE_MINUTES} minutes`;
+      const [push, inapp] = await Promise.all([
+        viaDatabase(() => rpcs.staleNotificationClaims({ p_channel: "push", p_older_than: older })),
+        viaDatabase(() => rpcs.staleNotificationClaims({ p_channel: "inapp", p_older_than: older })),
+      ]);
+      return [...push, ...inapp];
+    },
+
     async resolveStaleClaim(actor: AdminActor, claimId: string, resolution: StaleClaimResolution): Promise<void> {
       requireHolder(actor, "user_messaging");
       if (!STALE_CLAIM_RESOLUTIONS.includes(resolution)) throw invalid("unknown resolution");

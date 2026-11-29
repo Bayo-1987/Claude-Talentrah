@@ -25,3 +25,37 @@ export function StaleClaimsPanel({ claims, resolve }: { claims: StaleClaimRow[];
     </BorderedCard>
   );
 }
+
+/**
+ * Open push and in-app deliveries whose result is unknown, grouped by kind and channel: how many, and how long the oldest has been open. READ ONLY, on purpose: marking or releasing one of
+ * these would need a database change that has not been made (backlog ADMIN-MSG-STALE-RESOLVE-1), and releasing a claim that did reach a phone could send it twice. No person, no address.
+ */
+export function DeliveryClaimsPanel({ claims, nowMs }: { claims: StaleClaimRow[]; nowMs: number }) {
+  const groups = new Map<string, { kind: string; channel: string; count: number; oldest: number }>();
+  for (const c of claims) {
+    const key = `${c.kind}|${c.channel}`;
+    const at = new Date(c.claimed_at).getTime();
+    const g = groups.get(key);
+    if (g) {
+      g.count += 1;
+      g.oldest = Math.min(g.oldest, at);
+    } else groups.set(key, { kind: c.kind, channel: c.channel, count: 1, oldest: at });
+  }
+  return (
+    <BorderedCard className="flex flex-col gap-4 p-5">
+      <EyebrowLabel>Push and in-app deliveries with an unknown result</EyebrowLabel>
+      <p className="text-[13.5px] text-ink-soft">These are listed only. A message is still finished once they are older than fifteen minutes, and each one is counted as failed.</p>
+      {groups.size === 0 ? (
+        <p className="font-display text-[14px] italic text-ink-soft">None.</p>
+      ) : (
+        <ul className="flex list-none flex-col gap-2 p-0">
+          {[...groups.values()].map((g) => (
+            <li key={`${g.kind}|${g.channel}`} className="border-t border-line pt-2 text-[13.5px]">
+              {g.kind} · {g.channel} · {g.count} · oldest {Math.max(0, Math.round((nowMs - g.oldest) / 60_000))} min
+            </li>
+          ))}
+        </ul>
+      )}
+    </BorderedCard>
+  );
+}
