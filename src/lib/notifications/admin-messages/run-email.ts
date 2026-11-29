@@ -115,6 +115,8 @@ export async function runEmailSend(deps: EmailRunDeps, messageId: string, option
 
   const stream = streamFor(message.kind);
   const queued = await store.queuedEmailRecipientIds(message.id);
+  // Read AFTER the queue, before this run settles anyone: a concurrent run can only make settledBefore larger, so the guard errs toward finishing, never toward a false hold.
+  const counts = store.emailRecipientCounts ? await store.emailRecipientCounts(message.id) : null;
 
   const refuse = (reason: string): EmailRunResult => {
     log(`[mass-email] refused message=${message.id} subject=${subject} reason=${reason} queued=${queued.length}`);
@@ -242,6 +244,18 @@ export async function runEmailSend(deps: EmailRunDeps, messageId: string, option
     result.reason = "open_claims";
     log(`[mass-email] done message=${message.id} subject=${subject} sent=${result.sent} skipped=${result.skipped} held=${held.size} queued=${result.remainingQueued}`);
     return result;
+  }
+
+  // Completeness guard (ADMIN-EMAIL-ROW-CAP-1): never finish on a queue that may have been read short. Compared against ALL the message's email recipients, not the queue alone:
+  // a resumed run with 300 of 500 settled has 200 queued, and 300 + 200 = 500 is complete.
+  if (counts) {
+    const { expected, settled: settledBefore } = counts;
+    if (settledBefore + queued.length < expected) {
+      result.status = "held_open_claims";
+      result.reason = "queue_incomplete";
+      log(`[mass-email] queue_incomplete message=${message.id} subject=${subject} expected=${expected} settled_before=${settledBefore} queued=${queued.length}`);
+      return result;
+    }
   }
 
   const finish = options.finishWhenDone ?? message.channels.every((c) => c === "email");
