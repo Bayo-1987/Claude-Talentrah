@@ -1,4 +1,5 @@
 import { absoluteUrl } from "@/lib/seo/site";
+import { COMPANY_ADDRESS_LINE } from "@/lib/email/company";
 import { describeMatchConfidence } from "@/lib/match-tier";
 import type { WinbackEmailContent, WinbackMatchedPosting } from "./select";
 import {
@@ -82,6 +83,7 @@ export function buildWinbackEmail(params: {
     "",
     "— Farah",
     "",
+    COMPANY_ADDRESS_LINE,
     `Don't want these? Unsubscribe: ${unsubscribeUrl}`,
   ].join("\n");
 
@@ -96,7 +98,7 @@ export function buildWinbackEmail(params: {
     emailParagraph("— Farah"),
   ].join("\n");
 
-  const footerHtml = `Don&rsquo;t want these? <a href="${escEmail(unsubscribeUrl)}" style="color:${EMAIL_COLORS.accent};">Unsubscribe</a>.`;
+  const footerHtml = `${escEmail(COMPANY_ADDRESS_LINE)}<br>Don&rsquo;t want these? <a href="${escEmail(unsubscribeUrl)}" style="color:${EMAIL_COLORS.accent};">Unsubscribe</a>.`;
 
   const html = renderBrandedEmail({ bodyHtml, footerHtml });
 

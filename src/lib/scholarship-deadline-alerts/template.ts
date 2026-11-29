@@ -1,4 +1,5 @@
 import { absoluteUrl } from "@/lib/seo/site";
+import { COMPANY_ADDRESS_LINE } from "@/lib/email/company";
 import { emailButton, emailHeadline, emailLabel, emailParagraph, escEmail, renderBrandedEmail } from "@/lib/email/layout";
 import type { DeadlineAlertCandidate } from "./select";
 import { formatCalendarDate } from "@/lib/format/datetime";
@@ -98,6 +99,7 @@ export function buildScholarshipDeadlineEmail(params: {
     "",
     "— Talentrah",
     "",
+    COMPANY_ADDRESS_LINE,
     `Don't want these? Unsubscribe: ${unsubscribeUrl}`,
   ].join("\n");
 
@@ -115,7 +117,7 @@ export function buildScholarshipDeadlineEmail(params: {
     emailParagraph("— Talentrah"),
   ].join("\n");
 
-  const footerHtml = `Don't want these? <a href="${escEmail(unsubscribeUrl)}" style="color:#6b4a3a;">Unsubscribe</a>.`;
+  const footerHtml = `${escEmail(COMPANY_ADDRESS_LINE)}<br>Don't want these? <a href="${escEmail(unsubscribeUrl)}" style="color:#6b4a3a;">Unsubscribe</a>.`;
 
   const html = renderBrandedEmail({ bodyHtml, footerHtml });
 

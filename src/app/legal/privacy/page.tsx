@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { pageMetadata } from "@/lib/seo/site";
 import { LegalPage } from "@/components/marketing/legal-page";
+import { COMPANY_LEGAL_NAME_AND_ADDRESS } from "@/lib/email/company";
 
 export const metadata: Metadata = pageMetadata({
   title: "Privacy Policy — Talentrah",
@@ -27,9 +28,8 @@ export default function PrivacyPolicyPage() {
       <p>
         This Privacy Policy explains what personal data Talentrah (&quot;Talentrah,&quot;
         &quot;we,&quot; &quot;us&quot;) collects when you use our website and app, why we collect
-        it, and the choices you have. Talentrah is operated by Talentrah
-        Technologies Ltd, JF4, Sky Memorial Complex, Zone 5, Wuse, Abuja,
-        Nigeria.
+        it, and the choices you have. Talentrah is built and operated by{" "}
+        {COMPANY_LEGAL_NAME_AND_ADDRESS}.
       </p>
 
       <h2>Information we collect</h2>

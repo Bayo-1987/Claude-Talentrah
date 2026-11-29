@@ -1,4 +1,5 @@
 import { absoluteUrl } from "@/lib/seo/site";
+import { COMPANY_ADDRESS_LINE } from "@/lib/email/company";
 import { describeMatchConfidence } from "@/lib/match-tier";
 import type { ScoredNewJob } from "./select";
 import { EMAIL_COLORS, emailButton, emailHeadline, emailLabel, emailParagraph, escEmail, renderBrandedEmail } from "@/lib/email/layout";
@@ -94,6 +95,7 @@ export function buildProactiveAlertEmail(params: {
     "",
     "— Farah",
     "",
+    COMPANY_ADDRESS_LINE,
     `Don't want these rare alerts? Unsubscribe: ${unsubscribeUrl}`,
   ].join("\n");
 
@@ -118,7 +120,7 @@ export function buildProactiveAlertEmail(params: {
     emailParagraph("— Farah"),
   ].join("\n");
 
-  const footerHtml = `Don&rsquo;t want these rare alerts? <a href="${escEmail(unsubscribeUrl)}" style="color:${EMAIL_COLORS.accent};">Unsubscribe</a>.`;
+  const footerHtml = `${escEmail(COMPANY_ADDRESS_LINE)}<br>Don&rsquo;t want these rare alerts? <a href="${escEmail(unsubscribeUrl)}" style="color:${EMAIL_COLORS.accent};">Unsubscribe</a>.`;
 
   const html = renderBrandedEmail({ bodyHtml, footerHtml });
 
