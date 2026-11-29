@@ -107,7 +107,7 @@ export async function deliverPush(deps: DeliverDeps, request: DeliverRequest): P
     }
     if (claim.id === null) {
       summary.suppressed += 1;
-      if (claim.refused !== null && claim.refused in summary.refusals) summary.refusals[claim.refused as keyof DeliverRefusals] += 1;
+      if (claim.refused !== null && Object.hasOwn(summary.refusals, claim.refused)) summary.refusals[claim.refused as keyof DeliverRefusals] += 1;
       deps.log({ event: "push_claim_refused", endpointHash: hash });
       continue;
     }
