@@ -1,6 +1,6 @@
 import type { AdminRecipientOutcome, ClaimNotificationArgs, ClaimNotificationResult, NotificationChannel } from "@/lib/notifications/contract";
 import type { DeliverRequest, DeliverSummary } from "@/lib/notifications/push/deliver";
-import type { DispatchDeps, DispatchMessage, DispatchPrefs, DispatchStore, OpenClaim } from "@/lib/notifications/admin-messages/dispatch";
+import type { DispatchDeps, DispatchMessage, DispatchPrefs, DispatchStore } from "@/lib/notifications/admin-messages/dispatch";
 
 /** An in-memory world for the dispatcher: a ledger with the open-key rule, an inbox, recipients, preferences and a scripted push result. */
 export type Ledger = { id: string; user: string; channel: NotificationChannel; claimedAt: Date; sent: boolean; released: boolean };
@@ -17,9 +17,12 @@ export function makeWorld(
     prefs?: Record<string, DispatchPrefs | undefined>;
     flagsOff?: string[];
     start?: Date;
+    /** The database's row cap per read (max_rows). Default: no cap. */
+    cap?: number;
   } = {},
 ) {
   const users = opts.users ?? ["u1", "u2"];
+  const cap = opts.cap ?? Number.MAX_SAFE_INTEGER;
   const message: DispatchMessage = {
     id: "m1",
     kind: opts.kind ?? "service_announcement",
@@ -39,6 +42,7 @@ export function makeWorld(
   const log = { finishes: 0, pushRequests: [] as DeliverRequest[], releases: [] as string[], flagReads: 0 };
   const behaviour = {
     inboxFails: false,
+    openClaimsTruncated: false,
     claimThrows: false,
     push: ((): DeliverSummary => emptyPush()) as (request: DeliverRequest) => DeliverSummary,
     afterPush: ((): void => undefined) as (userId: string) => void,
@@ -48,14 +52,18 @@ export function makeWorld(
 
   const store: DispatchStore = {
     getMessage: async () => ({ ...message }),
-    queuedInapp: async () => users.filter((u) => !ledger.some((l) => l.user === u && l.channel === "inapp")),
-    queuedPush: async () => users.filter((u) => pushOutcome.get(u) === null),
+    queuedInapp: async () => users.filter((u) => !ledger.some((l) => l.user === u && l.channel === "inapp")).slice(0, cap),
+    queuedPush: async () => users.filter((u) => pushOutcome.get(u) === null).slice(0, cap),
     setPushOutcome: async (_id, ids, outcome) => ids.forEach((u) => pushOutcome.set(u, outcome)),
-    // Mirrors the real query: a push claim is listed only while the person's push outcome is empty.
-    openClaims: async (): Promise<OpenClaim[]> =>
-      ledger
-        .filter((l) => !l.sent && !l.released && (l.channel !== "push" || pushOutcome.get(l.user) === null))
-        .map((l) => ({ userId: l.user, channel: l.channel, claimedAt: l.claimedAt.toISOString() })),
+    // Mirrors the real query: a push claim is listed only while the person's push outcome is empty; the read is cut at the database's row cap.
+    openClaims: async () => {
+      const raw = ledger.filter((l) => !l.sent && !l.released);
+      const claims = raw
+        .slice(0, cap)
+        .filter((l) => l.channel !== "push" || pushOutcome.get(l.user) === null)
+        .map((l) => ({ userId: l.user, channel: l.channel, claimedAt: l.claimedAt.toISOString() }));
+      return { claims, truncated: behaviour.openClaimsTruncated || raw.length >= cap };
+    },
     prefs: async (ids) => new Map(ids.flatMap((u) => (opts.prefs && u in opts.prefs ? (opts.prefs[u] ? [[u, opts.prefs[u]!] as const] : []) : [[u, { pushEnabled: true, pushPromotions: true, emailPromotions: true }] as const]))),
     unavailable: async (ids) => new Set(ids.filter((u) => gone.has(u))),
   };

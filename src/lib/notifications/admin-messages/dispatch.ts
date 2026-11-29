@@ -28,6 +28,8 @@ export const STALE_CLAIM_MS = 15 * 60_000;
 /** One run stops starting new batches after this long; "Continue sending" does the rest. */
 export const DISPATCH_BUDGET_MS = 60_000;
 export const DISPATCH_BATCH_SIZE = 25;
+/** The database returns at most this many rows per read (max_rows). A read that returns exactly this many may have been cut: more may exist, so the run never reports settled and never finishes. */
+export const QUEUE_READ_CAP = 1000;
 
 export type DispatchMessage = { id: string; kind: AdminMessageKind; title: string; body: string; link_path: string | null; channels: NotificationChannel[]; status: string };
 
@@ -37,13 +39,16 @@ export type OpenClaim = { userId: string; channel: NotificationChannel; claimedA
 
 export interface DispatchStore {
   getMessage(messageId: string): Promise<DispatchMessage | null>;
-  /** In-app recipients with no delivery claim for this message yet (a released claim counts as handled). */
+  /** In-app recipients with no delivery claim for this message yet (a released claim counts as handled): the first QUEUE_READ_CAP of them. */
   queuedInapp(messageId: string): Promise<string[]>;
-  /** Push recipients with no push outcome yet. */
+  /** Push recipients with no push outcome yet: the first QUEUE_READ_CAP of them. */
   queuedPush(messageId: string): Promise<string[]>;
   setPushOutcome(messageId: string, userIds: readonly string[], outcome: AdminRecipientOutcome): Promise<void>;
-  /** Claims for this message that are neither sent nor released. A push claim is listed only while the person's push outcome is still empty (the person is still queued). */
-  openClaims(messageId: string): Promise<OpenClaim[]>;
+  /**
+   * Claims for this message that are neither sent nor released. A push claim is listed only while the person's push outcome is still empty (the person is still queued).
+   * `truncated` is true when the underlying read returned QUEUE_READ_CAP rows or more, so claims may be missing from the list.
+   */
+  openClaims(messageId: string): Promise<{ claims: OpenClaim[]; truncated: boolean }>;
   /** A person with no preference row is absent from the map. */
   prefs(userIds: readonly string[]): Promise<Map<string, DispatchPrefs>>;
   /** Whether the person's account is gone or scheduled for deletion. */
@@ -125,6 +130,11 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
   const budget = options.budgetMs ?? DISPATCH_BUDGET_MS;
   const subject = messageId;
   let stop: Stop = null;
+  let mayHaveMore = false;
+  const note = <T>(rows: T[]): T[] => {
+    if (rows.length >= QUEUE_READ_CAP) mayHaveMore = true;
+    return rows;
+  };
 
   const overBudget = (): boolean => {
     if (deps.now().getTime() - startedAt < budget) return false;
@@ -146,7 +156,7 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
 
   /* ---- in-app ---- */
   if (wantsInapp) {
-    const queued = await store.queuedInapp(messageId);
+    const queued = note(await store.queuedInapp(messageId));
     for (const batch of chunk(queued, DISPATCH_BATCH_SIZE)) {
       if (!(await checkpoint())) break;
       const prefs = message.kind === "promotion" ? await store.prefs(batch) : new Map<string, DispatchPrefs>();
@@ -190,12 +200,12 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
 
   /* ---- push ---- */
   if (wantsPush && stop === null) {
-    const queued = await store.queuedPush(messageId);
+    const queued = note(await store.queuedPush(messageId));
     outer: for (const batch of chunk(queued, DISPATCH_BATCH_SIZE)) {
       if (!(await checkpoint())) break;
       const prefs = await store.prefs(batch);
       const gone = await store.unavailable(batch);
-      const heldClaims = new Map((await store.openClaims(messageId)).filter((c) => c.channel === "push").map((c) => [c.userId, c.claimedAt]));
+      const heldClaims = new Map((await store.openClaims(messageId)).claims.filter((c) => c.channel === "push").map((c) => [c.userId, c.claimedAt]));
       const outcomes = new Map<AdminRecipientOutcome, string[]>();
       const put = (outcome: AdminRecipientOutcome, userId: string) => outcomes.set(outcome, [...(outcomes.get(outcome) ?? []), userId]);
       for (const userId of batch) {
@@ -252,19 +262,23 @@ export async function dispatchAdminMessage(deps: DispatchDeps, messageId: string
   }
 
   /* ---- what is left ---- */
-  result.remainingInapp = wantsInapp ? (await store.queuedInapp(messageId)).length : 0;
-  result.remainingPush = wantsPush ? (await store.queuedPush(messageId)).length : 0;
-  const open = (await store.openClaims(messageId)).filter((c) => c.channel === "inapp" || c.channel === "push");
+  const remainingInappRows = wantsInapp ? note(await store.queuedInapp(messageId)) : [];
+  const remainingPushRows = wantsPush ? note(await store.queuedPush(messageId)) : [];
+  result.remainingInapp = remainingInappRows.length;
+  result.remainingPush = remainingPushRows.length;
+  const claimsRead = await store.openClaims(messageId);
+  if (claimsRead.truncated) mayHaveMore = true;
+  const open = claimsRead.claims.filter((c) => c.channel === "inapp" || c.channel === "push");
   const now = deps.now();
   const fresh = open.filter((c) => !isStaleClaim(c.claimedAt, now));
   const stale = open.filter((c) => isStaleClaim(c.claimedAt, now));
   // A person who is still queued only because a fresh claim holds them is waiting, not unreached.
   const heldPush = new Set(fresh.filter((c) => c.channel === "push").map((c) => c.userId));
-  const unreachedPush = wantsPush ? (await store.queuedPush(messageId)).filter((id) => !heldPush.has(id)).length : 0;
+  const unreachedPush = remainingPushRows.filter((id) => !heldPush.has(id)).length;
 
   if (stop === "flag") result.status = "stopped_flag";
   else if (stop === "key") result.status = "stopped_push_key";
-  else if (stop === "budget" || result.remainingInapp + unreachedPush > 0) result.status = "budget_reached";
+  else if (stop === "budget" || mayHaveMore || result.remainingInapp + unreachedPush > 0) result.status = "budget_reached";
   else if (fresh.length > 0) result.status = "held_open_claims";
   else result.status = "settled";
 

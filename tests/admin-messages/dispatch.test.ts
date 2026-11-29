@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DISPATCH_BATCH_SIZE, STALE_CLAIM_MS, dispatchAdminMessage } from "@/lib/notifications/admin-messages/dispatch";
+import { DISPATCH_BATCH_SIZE, QUEUE_READ_CAP, STALE_CLAIM_MS, dispatchAdminMessage } from "@/lib/notifications/admin-messages/dispatch";
 import { emptyPush, makeWorld } from "./dispatch-support";
 
 const refusal = (name: "quiet_hours" | "budget_cap" | "device_unavailable" | "already_claimed") => emptyPush({ sent: 0, suppressed: 1, refusals: { quiet_hours: 0, budget_cap: 0, device_unavailable: 0, already_claimed: 0, [name]: 1 } });
@@ -320,5 +320,49 @@ describe("review fixes", () => {
     expect(w.pushOutcome.get("u1")).toBeNull();
     expect(w.progress).toEqual([]);
     expect(r.push.failed).toBe(0);
+  });
+});
+
+describe("reads cut at the database's row cap (max_rows 1000)", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => `u${String(i).padStart(4, "0")}`);
+  it("in-app, audience 1500: the first run reaches 1000 and does not finish; the second reaches the rest and finishes once", async () => {
+    const w = makeWorld({ channels: ["inapp"], users: many(1500), cap: QUEUE_READ_CAP });
+    const first = await dispatchAdminMessage(w.deps, "m1");
+    expect(w.inbox).toHaveLength(1000);
+    expect(first).toMatchObject({ status: "budget_reached", finished: false, remainingInapp: 500 });
+    expect(w.log.finishes).toBe(0);
+    const second = await dispatchAdminMessage(w.deps, "m1");
+    expect(w.inbox).toHaveLength(1500);
+    expect(second).toMatchObject({ status: "finished", finished: true });
+    expect(w.log.finishes).toBe(1);
+  });
+  it("push, audience 1500: the same, 1000 then the rest, finishing once", async () => {
+    const w = makeWorld({ channels: ["push"], users: many(1500), cap: QUEUE_READ_CAP });
+    const first = await dispatchAdminMessage(w.deps, "m1", { budgetMs: 10 ** 9 });
+    expect(first.push.sent).toBe(1000);
+    expect(first).toMatchObject({ status: "budget_reached", finished: false });
+    expect(w.log.finishes).toBe(0);
+    const second = await dispatchAdminMessage(w.deps, "m1", { budgetMs: 10 ** 9 });
+    expect(second.push.sent).toBe(500);
+    expect(second.finished).toBe(true);
+    expect(w.log.finishes).toBe(1);
+  });
+  it("an audience of exactly 1000 is also not reported settled on a read that returns exactly the cap: it finishes on the next run", async () => {
+    const w = makeWorld({ channels: ["inapp"], users: many(1000), cap: QUEUE_READ_CAP });
+    const first = await dispatchAdminMessage(w.deps, "m1");
+    expect(first).toMatchObject({ status: "budget_reached", finished: false });
+    expect(w.inbox).toHaveLength(1000);
+    const second = await dispatchAdminMessage(w.deps, "m1");
+    expect(second.finished).toBe(true);
+    expect(w.inbox).toHaveLength(1000);
+  });
+  it("an open-claims read that was cut means more claims may exist: never settled, never finished", async () => {
+    const w = makeWorld({ channels: ["inapp"], users: ["u1"] });
+    w.behaviour.openClaimsTruncated = true;
+    const r = await dispatchAdminMessage(w.deps, "m1");
+    expect(r).toMatchObject({ status: "budget_reached", finished: false });
+    expect(w.log.finishes).toBe(0);
+    w.behaviour.openClaimsTruncated = false;
+    expect((await dispatchAdminMessage(w.deps, "m1")).finished).toBe(true);
   });
 });
