@@ -32,6 +32,9 @@ export type DeliverDeps = {
 
 export type DeliverRequest = { userId: string; kind: NotificationKind; subject: string; url: string; badge: number | null };
 
+/** The claim refusals a push delivery can meet, by the name the database gives them. Any other refusal (the email limits) is only counted in `suppressed`. */
+export type DeliverRefusals = { quiet_hours: number; budget_cap: number; device_unavailable: number; already_claimed: number };
+
 export type DeliverSummary = {
   skipped: null | "kill" | "flag_off" | "deleting";
   devices: number;
@@ -40,11 +43,13 @@ export type DeliverSummary = {
   revoked: number;
   /** Claims the database refused (quiet hours, budget, already claimed, device unavailable). They are not retried here. */
   suppressed: number;
+  /** Why those claims were refused, by reason. The four counts add up to at most `suppressed`. */
+  refusals: DeliverRefusals;
   /** A 401 or 403 from the push service ended the batch: the fault is our key, not the device. */
   stopped: boolean;
 };
 
-const empty = (skipped: DeliverSummary["skipped"]): DeliverSummary => ({ skipped, devices: 0, sent: 0, released: 0, revoked: 0, suppressed: 0, stopped: false });
+const empty = (skipped: DeliverSummary["skipped"]): DeliverSummary => ({ skipped, devices: 0, sent: 0, released: 0, revoked: 0, suppressed: 0, refusals: { quiet_hours: 0, budget_cap: 0, device_unavailable: 0, already_claimed: 0 }, stopped: false });
 
 async function flagsOn(deps: DeliverDeps): Promise<boolean> {
   try {
@@ -102,6 +107,7 @@ export async function deliverPush(deps: DeliverDeps, request: DeliverRequest): P
     }
     if (claim.id === null) {
       summary.suppressed += 1;
+      if (claim.refused !== null && claim.refused in summary.refusals) summary.refusals[claim.refused as keyof DeliverRefusals] += 1;
       deps.log({ event: "push_claim_refused", endpointHash: hash });
       continue;
     }
