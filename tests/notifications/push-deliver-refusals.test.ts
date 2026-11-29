@@ -62,6 +62,14 @@ describe("the summary reports each claim refusal reason", () => {
     expect(s.refusals).toEqual(ZERO);
     expect(s.suppressed).toBe(2);
   });
+  it("a reason that is not one of the four is never counted under a name it merely inherits (constructor, toString, __proto__)", async () => {
+    for (const hostile of ["constructor", "toString", "hasOwnProperty", "__proto__"]) {
+      const s = await run({ refusals: [hostile as never] }).summary;
+      expect(s.refusals, hostile).toEqual(ZERO);
+      expect(Object.keys(s.refusals).sort(), hostile).toEqual(["already_claimed", "budget_cap", "device_unavailable", "quiet_hours"]);
+      expect(s.suppressed, hostile).toBe(1);
+    }
+  });
   it("a delivery with no refusal reports all four at zero, and so does every early stop (kill switch, flags off)", async () => {
     expect((await run({}).summary).refusals).toEqual(ZERO);
     expect((await run({ env: { PWA_KILL: "1" } }).summary).refusals).toEqual(ZERO);

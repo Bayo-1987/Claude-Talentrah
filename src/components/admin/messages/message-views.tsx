@@ -6,7 +6,7 @@ import type { Switches } from "@/lib/admin/messages/service";
 import { ActionForm, type MessageAction } from "./action-form";
 import { ApprovePanel } from "./approve-panel";
 import { LimitsPanel } from "./limits-panel";
-import { StaleClaimsPanel } from "./stale-claims-panel";
+import { DeliveryClaimsPanel, StaleClaimsPanel } from "./stale-claims-panel";
 import { SelfSendNotice } from "./self-send-notice";
 import { isSelfApproved } from "@/lib/admin/messages/self-send";
 import { OUTCOME_LABEL, type OutcomeCounts } from "./outcome-counts";
@@ -38,6 +38,9 @@ export function MessagesIndexView(props: {
   queued: number;
   canEditLimits: boolean;
   staleClaims: StaleClaimRow[];
+  /** Open push and in-app claims with an unknown result (read-only). */
+  staleDeliveryClaims?: StaleClaimRow[];
+  nowMs?: number;
   setLimit: MessageAction;
   resolveClaim: MessageAction;
 }) {
@@ -55,6 +58,7 @@ export function MessagesIndexView(props: {
       <p className="text-[13.5px] text-ink-soft">{COUNTS_ONLY_NOTE}</p>
       <LimitsPanel limits={props.limits} queued={props.queued} canEdit={props.canEditLimits} setLimit={props.setLimit} />
       <StaleClaimsPanel claims={props.staleClaims} resolve={props.resolveClaim} />
+      {props.staleDeliveryClaims !== undefined && <DeliveryClaimsPanel claims={props.staleDeliveryClaims} nowMs={props.nowMs ?? 0} />}
       <ul className="flex list-none flex-col gap-3 p-0">
         {props.messages.map((m) => (
           <li key={m.id}>
@@ -120,6 +124,7 @@ export function MessageDetailView(props: {
         <EyebrowLabel>Counts</EyebrowLabel>
         <p className="text-[15px]">Audience: {m.audience_count}. Sent {m.sent_count}, failed {m.failed_count}, skipped {m.skipped_count}.</p>
         <p className="text-[14px] text-ink-soft">In the app {counts.inapp} · push {counts.push} · email {counts.email} ({counts.queuedEmail} still queued)</p>
+        {(counts.unknownOutcome ?? 0) > 0 && <p className="text-[14px] text-ink-soft">Outcome unknown: {counts.unknownOutcome}</p>}
         <div className="grid gap-6 sm:grid-cols-2">
           {m.channels.includes("push") && <CountsBlock title="Push, by result" counts={outcomes.push} />}
           {hasEmail && <CountsBlock title="Email, by result" counts={outcomes.email} />}
@@ -144,7 +149,7 @@ export function MessageDetailView(props: {
               {isSelfApproved(m) && <SelfSendNotice message={m} />}
             </ActionForm>
           )}
-          {m.status === "sending" && hasEmail && counts.queuedEmail > 0 && <ActionForm action={actions.continueEmail} targetId={id} hidden={{ id }} label="Continue sending" pendingLabel="Sending…" />}
+          {m.status === "sending" && ((hasEmail && counts.queuedEmail > 0) || (counts.queuedPush ?? 0) > 0 || (counts.queuedInapp ?? 0) > 0) && <ActionForm action={actions.continueEmail} targetId={id} hidden={{ id }} label="Continue sending" pendingLabel="Sending…" />}
           {(m.status === "paused_email_cap" || m.status === "paused_email_ceiling") && <ActionForm action={actions.resume} targetId={id} hidden={{ id }} label="Resume" />}
           {CANCELLABLE.has(m.status) && <ActionForm action={actions.cancel} targetId={`${id}-cancel`} hidden={{ id }} label="Cancel this message" variant="ghost" />}
         </div>

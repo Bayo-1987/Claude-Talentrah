@@ -9,6 +9,12 @@ export interface ChannelCounts {
   email: number;
   /** Email recipients with no outcome yet: still queued. */
   queuedEmail: number;
+  /** In-app recipients not yet delivered, handed over or skipped. Absent in older fixtures. */
+  queuedInapp?: number;
+  /** Push recipients with no outcome yet. */
+  queuedPush?: number;
+  /** Open push or in-app claims older than STALE_CLAIM_MS: the person may or may not have received it. */
+  unknownOutcome?: number;
 }
 
 export interface EmailLimits {
@@ -30,6 +36,7 @@ export interface MessagingReads {
 /* ------------------------------------------------------------------ */
 /* The real reads, over a service-role client, through the contract's table accessors.                      */
 /* ------------------------------------------------------------------ */
+import { STALE_CLAIM_MS } from "@/lib/notifications/admin-messages/dispatch";
 import {
   adminMessageRecipientsTable,
   adminMessagesTable,
@@ -72,7 +79,17 @@ export function readsFromClient(client: NotificationClient): MessagingReads {
         count(() => adminMessageRecipientsTable(client).select("id", head).eq("message_id", messageId).eq("to_email", true), "the email count"),
         count(() => adminMessageRecipientsTable(client).select("id", head).eq("message_id", messageId).eq("to_email", true).is("email_outcome", null), "the queued count"),
       ]);
-      return { inapp, push, email, queuedEmail };
+      const queuedPush = await count(() => adminMessageRecipientsTable(client).select("id", head).eq("message_id", messageId).eq("to_push", true).is("push_outcome", null), "the queued push count");
+      const { data: recipients, error: recipientsError } = await adminMessageRecipientsTable(client).select("user_id").eq("message_id", messageId).eq("to_inapp", true);
+      if (recipientsError) fail("the in-app recipients", recipientsError);
+      const { data: claims, error: claimsError } = await deliveriesTable(client).select("user_id, channel, claimed_at, sent_at, released_at").eq("subject_id", messageId).eq("kind", "admin_message");
+      if (claimsError) fail("the delivery claims", claimsError);
+      const rows = (claims ?? []) as { user_id: string; channel: string; claimed_at: string; sent_at: string | null; released_at: string | null }[];
+      const handled = new Set(rows.filter((r) => r.channel === "inapp").map((r) => r.user_id));
+      const queuedInapp = ((recipients ?? []) as { user_id: string }[]).filter((r) => !handled.has(r.user_id)).length;
+      const cutoff = Date.now() - STALE_CLAIM_MS;
+      const unknownOutcome = rows.filter((r) => r.channel !== "email" && r.sent_at === null && r.released_at === null && new Date(r.claimed_at).getTime() <= cutoff).length;
+      return { inapp, push, email, queuedEmail, queuedInapp, queuedPush, unknownOutcome };
     },
 
     async emailLimits(now) {
