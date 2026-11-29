@@ -214,7 +214,12 @@ describe("the reads work with the service role (the grants allow them)", () => {
     const id = list[0].id;
     expect((await service.get(A(), id))?.id).toBe(id);
     const counts = await service.channelCounts(A(), id);
-    expect(Object.keys(counts).sort()).toEqual(["email", "inapp", "push", "queuedEmail"]);
+    expect(Object.keys(counts).sort()).toEqual(["email", "inapp", "push", "queuedEmail", "queuedInapp", "queuedPush", "unknownOutcome"]);
+    // The three dispatcher counts come from their own service-role reads: numbers (not undefined) prove those reads ran against the real database.
+    for (const key of ["queuedInapp", "queuedPush", "unknownOutcome"] as const) {
+      expect(typeof counts[key], key).toBe("number");
+      expect(counts[key] as number, key).toBeGreaterThanOrEqual(0);
+    }
     const limits = await service.limits(A());
     expect(limits.cap24h).toBeGreaterThanOrEqual(0);
     expect(limits.ceilingMonth).toBeGreaterThanOrEqual(0);
