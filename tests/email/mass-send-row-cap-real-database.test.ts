@@ -21,11 +21,19 @@ const created: string[] = [];
 let messageId = "";
 let seeded: string[] = [];
 
+/**
+ * Vitest runs the test files in parallel, and other files create and delete their own accounts (a deleted account takes its profile, and this file's recipient row with it).
+ * So only profiles older than an hour are borrowed: seed accounts and pooled test identities, which no file deletes. Anything younger is left alone, and a shortfall is made up
+ * with accounts this file creates and deletes itself.
+ */
+const SETTLED_BEFORE = () => new Date(Date.now() - 3600_000).toISOString();
+
 async function existingProfileIds(want: number): Promise<string[]> {
   const out: string[] = [];
+  const cutoff = SETTLED_BEFORE();
   // The database caps every read at 1000 rows, so even finding the profiles takes pages.
   for (let from = 0; out.length < want; from += 1000) {
-    const { data, error } = await admin.from("profiles").select("id").order("id", { ascending: true }).range(from, from + 999);
+    const { data, error } = await admin.from("profiles").select("id").lt("created_at", cutoff).order("id", { ascending: true }).range(from, from + 999);
     if (error) throw new Error(`profiles: ${error.message}`);
     const page = (data ?? []).map((row) => row.id);
     out.push(...page);
