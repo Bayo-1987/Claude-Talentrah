@@ -18,7 +18,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { admin } from "../support/auth";
-import { removeAuditRowsAsOwner, requireN1Db, runN1Sql } from "../supabase/migration-0265-local-db";
+import { removeAuditRowsAsOwner, requireN1Db, runN1Sql } from "./migration-0265-local-db";
 import { emailSendStoreFromClient } from "@/lib/notifications/admin-messages/supabase-ports";
 
 const T = randomUUID().replace(/-/g, "").slice(0, 8);
@@ -44,14 +44,14 @@ begin;
 create temporary table rowcap_ids on commit drop as
   select id from public.profiles where created_at < now() - interval '1 hour' order by id limit ${AUDIENCE};
 insert into auth.users (id, email, instance_id, aud, role)
-  select gen_random_uuid(), '${EMAIL_TAG}' || g || '@example.test', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated'
+  select gen_random_uuid(), '${EMAIL_TAG}' || g || '@example.test', '00000000-0000-0000-0000-000000000000'::uuid, 'authenticated', 'authenticated'
   from generate_series(1, ${AUDIENCE} - (select count(*) from rowcap_ids)) g;
 insert into public.admin_messages (id, created_by, created_by_email, kind, title, body, channels, segment_key, status, audience_count)
-  values ('${messageId}', null, 'row-cap-${T}@talentrah.test', 'service_announcement', 'Row cap ${T}', 'Row cap test.', array['email'], 'self_test', 'draft', ${AUDIENCE});
+  values ('${messageId}'::uuid, null, 'row-cap-${T}@talentrah.test', 'service_announcement', 'Row cap ${T}', 'Row cap test.', array['email'], 'self_test', 'draft', ${AUDIENCE});
 insert into public.admin_message_recipients (message_id, user_id, to_email)
-  select '${messageId}', id, true from rowcap_ids
+  select '${messageId}'::uuid, id, true from rowcap_ids
   union all
-  select '${messageId}', u.id, true from auth.users u where u.email like '${EMAIL_TAG}%';
+  select '${messageId}'::uuid, u.id, true from auth.users u where u.email like '${EMAIL_TAG}%';
 commit;
 `,
   );
