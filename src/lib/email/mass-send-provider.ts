@@ -71,19 +71,45 @@ export function classifyProviderError(error: ProviderError, headers: Record<stri
   return { kind: "unknown" };
 }
 
+type QuotaUnreadableReason = "no_client" | "thrown_error" | "api_error" | "headers_missing";
+
+/** Keeps a value a plain identifier or number, so nothing a provider put in a name field can carry an address or a key into a log. */
+function safeToken(value: unknown): string {
+  return typeof value === "string" && /^[A-Za-z0-9_]{1,60}$/.test(value) ? value : typeof value === "number" && Number.isInteger(value) ? String(value) : "unknown";
+}
+
+/**
+ * Records WHY a quota read gave nothing, in one line, and returns null (the runner still refuses). Only the reason and, for an error, its NAME and HTTP status are written:
+ * never a key, an address, a header value or an error message. When the headers are missing it also lists the NAMES of the headers that did arrive, plus the HTTP status.
+ */
+function unreadable(reason: QuotaUnreadableReason, name?: unknown, status?: unknown, headers?: Record<string, string> | null): null {
+  const parts = [`reason=${reason}`];
+  if (reason === "thrown_error" || reason === "api_error") parts.push(`name=${safeToken(name)}`);
+  if (reason === "api_error") parts.push(`status=${safeToken(status)}`);
+  if (reason === "headers_missing") {
+    const names = Object.keys(headers ?? {}).filter((n) => /^[A-Za-z0-9_-]{1,60}$/.test(n)).map((n) => n.toLowerCase()).sort().slice(0, 40);
+    parts.push(`header_names=${names.length ? names.join(",") : "none"}`, `status=${safeToken(status)}`);
+  }
+  console.warn(`[mass-email] quota_unreadable ${parts.join(" ")}`);
+  return null;
+}
+
 type BatchClient = NonNullable<ReturnType<typeof getResendClient>>;
 
 export function createResendMassProvider(getClient: () => BatchClient | null = getResendClient): MassMailProvider {
   return {
     async readQuota() {
       const client = getClient();
-      if (!client) return null;
+      if (!client) return unreadable("no_client");
       try {
         // A read call, not a send: it costs no email and carries the same response headers.
         const response = await client.domains.list();
-        return parseQuotaHeaders(response.headers);
-      } catch {
-        return null;
+        const reading = parseQuotaHeaders(response.headers);
+        if (reading) return reading;
+        const error = (response as { error?: ProviderError }).error;
+        return error ? unreadable("api_error", error.name, error.statusCode) : unreadable("headers_missing", undefined, (response as { status?: unknown }).status, response.headers);
+      } catch (thrown) {
+        return unreadable("thrown_error", thrown instanceof Error ? thrown.name : undefined);
       }
     },
 
