@@ -13,12 +13,12 @@
  * Recipients need 1001 distinct profile ids. Profiles older than an hour are borrowed (read only; no file deletes them), and any shortfall is made up with accounts this run creates
  * in SQL under a unique tag and deletes again. A fresh per-job database has few old profiles, so on CI most of the audience is made this way. No test in the repository asserts a
  * global profile count (checked), and every recipient assertion elsewhere is scoped to its own message id. Like every database test, this file FAILS rather than skips when the
- * local database is unreachable, and a failed clean-up fails the file.
+ * local database is unreachable, and a failed clean-up fails the file (the message, its events and recipients are removed with removeAuditRowsAsOwner).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { admin } from "../support/auth";
-import { requireN1Db, runN1Sql } from "../supabase/migration-0265-local-db";
+import { removeAuditRowsAsOwner, requireN1Db, runN1Sql } from "../supabase/migration-0265-local-db";
 import { emailSendStoreFromClient } from "@/lib/notifications/admin-messages/supabase-ports";
 
 const T = randomUUID().replace(/-/g, "").slice(0, 8);
@@ -62,19 +62,12 @@ commit;
 }, 300_000);
 
 afterAll(() => {
-  sql(
-    "teardown",
-    `
-begin;
-delete from public.admin_message_recipients where message_id = '${messageId}';
-delete from public.admin_messages where id = '${messageId}';
-delete from auth.users where email like '${EMAIL_TAG}%';
-commit;
-`,
-  );
+  // The message, its events and its recipients go through the shared owner helper (as the 0265 tests do); the accounts this run made go in a statement of their own after it.
+  removeAuditRowsAsOwner([messageId]);
+  sql("teardown users", `delete from auth.users where email like '${EMAIL_TAG}%';`);
   const left = sql(
     "teardown check",
-    `select (select count(*) from public.admin_messages where id = '${messageId}') + (select count(*) from public.admin_message_recipients where message_id = '${messageId}') + (select count(*) from auth.users where email like '${EMAIL_TAG}%');`,
+    `select (select count(*) from public.admin_messages where id = '${messageId}') + (select count(*) from public.admin_message_events where message_id = '${messageId}') + (select count(*) from public.admin_message_recipients where message_id = '${messageId}') + (select count(*) from auth.users where email like '${EMAIL_TAG}%');`,
   ).trim();
   if (left !== "0") throw new Error(`teardown: ${left} rows of this file's own are still there`);
 }, 300_000);
