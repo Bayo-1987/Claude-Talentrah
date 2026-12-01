@@ -5,77 +5,79 @@
  * would return 1000, and the store must hand back all 1001 distinct ids and count them exactly. Nothing is sent: no provider, no ledger, no flag; only the two reads and the
  * outcome write of the store are exercised.
  *
- * Seed rules (as mass-send-real-database.test.ts): the local per-job stack only, never a hosted project; the suite's own setup refuses otherwise. Recipient rows reference
- * profiles, so 1001 existing profile ids are reused (they are only READ; the only rows written are this file's own message and its recipient rows), and any shortfall is made up
- * with throwaway accounts from the shared helper. Everything this file wrote is deleted at the end, and a failed delete fails the file.
+ * SEED AND CLEAN-UP RUN AS THE DATABASE OWNER. Migration 0273 (F3) takes INSERT, UPDATE and DELETE on admin_messages and admin_message_recipients away from service_role (only the
+ * recipients' two outcome columns stay updatable; SELECT stays), by design, and nothing is granted back. So the message and its recipient rows are written and removed with set-based
+ * SQL through the guarded local-database helper (tests/supabase/migration-0265-local-db.ts: loopback host only, the stack's own container only), the same way the 0265 tests do. The
+ * reads under test still go through emailSendStoreFromClient(admin), i.e. as service_role, exactly as production reads.
+ *
+ * Recipients need 1001 distinct profile ids. Profiles older than an hour are borrowed (read only; no file deletes them), and any shortfall is made up with accounts this run creates
+ * in SQL under a unique tag and deletes again. A fresh per-job database has few old profiles, so on CI most of the audience is made this way. No test in the repository asserts a
+ * global profile count (checked), and every recipient assertion elsewhere is scoped to its own message id. Like every database test, this file FAILS rather than skips when the
+ * local database is unreachable, and a failed clean-up fails the file.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { admin, createTestUser, deleteTestUsers } from "../support/auth";
+import { admin } from "../support/auth";
+import { requireN1Db, runN1Sql } from "../supabase/migration-0265-local-db";
 import { emailSendStoreFromClient } from "@/lib/notifications/admin-messages/supabase-ports";
-import { adminMessageRecipientsTable, adminMessagesTable } from "@/lib/notifications/contract-db";
 
-const T = randomUUID().slice(0, 8);
+const T = randomUUID().replace(/-/g, "").slice(0, 8);
 const AUDIENCE = 1001;
-const created: string[] = [];
-let messageId = "";
+const messageId = randomUUID();
+const EMAIL_TAG = `rowcap-${T}-`;
 let seeded: string[] = [];
+let seedMs = 0;
 
-/**
- * Vitest runs the test files in parallel, and other files create and delete their own accounts (a deleted account takes its profile, and this file's recipient row with it).
- * So only profiles older than an hour are borrowed: seed accounts and pooled test identities, which no file deletes. Anything younger is left alone, and a shortfall is made up
- * with accounts this file creates and deletes itself.
- */
-const SETTLED_BEFORE = () => new Date(Date.now() - 3600_000).toISOString();
-
-async function existingProfileIds(want: number): Promise<string[]> {
-  const out: string[] = [];
-  const cutoff = SETTLED_BEFORE();
-  // The database caps every read at 1000 rows, so even finding the profiles takes pages.
-  for (let from = 0; out.length < want; from += 1000) {
-    const { data, error } = await admin.from("profiles").select("id").lt("created_at", cutoff).order("id", { ascending: true }).range(from, from + 999);
-    if (error) throw new Error(`profiles: ${error.message}`);
-    const page = (data ?? []).map((row) => row.id);
-    out.push(...page);
-    if (page.length < 1000) break;
-  }
-  return out.slice(0, want);
+function sql(label: string, script: string): string {
+  const r = runN1Sql(script);
+  if (!r.ok) throw new Error(`${label}: ${r.stderr.split("\n").find((l) => /ERROR/.test(l)) ?? "sql failed"}`);
+  return r.stdout;
 }
 
-beforeAll(async () => {
-  const ids = await existingProfileIds(AUDIENCE);
-  for (let i = 0; ids.length < AUDIENCE; i++) {
-    const u = await createTestUser(`rc${T}${i}`);
-    created.push(u.id);
-    ids.push(u.id);
-  }
-  seeded = [...new Set(ids)].sort();
-  if (seeded.length !== AUDIENCE) throw new Error(`seed: wanted ${AUDIENCE} distinct profiles, have ${seeded.length}`);
+beforeAll(() => {
+  requireN1Db();
+  const t0 = Date.now();
+  sql(
+    "seed",
+    `
+begin;
+create temporary table rowcap_ids on commit drop as
+  select id from public.profiles where created_at < now() - interval '1 hour' order by id limit ${AUDIENCE};
+insert into auth.users (id, email, instance_id, aud, role)
+  select gen_random_uuid(), '${EMAIL_TAG}' || g || '@example.test', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated'
+  from generate_series(1, ${AUDIENCE} - (select count(*) from rowcap_ids)) g;
+insert into public.admin_messages (id, created_by, created_by_email, kind, title, body, channels, segment_key, status, audience_count)
+  values ('${messageId}', null, 'row-cap-${T}@talentrah.test', 'service_announcement', 'Row cap ${T}', 'Row cap test.', array['email'], 'self_test', 'draft', ${AUDIENCE});
+insert into public.admin_message_recipients (message_id, user_id, to_email)
+  select '${messageId}', id, true from rowcap_ids
+  union all
+  select '${messageId}', u.id, true from auth.users u where u.email like '${EMAIL_TAG}%';
+commit;
+`,
+  );
+  seeded = sql("read back", `select user_id from public.admin_message_recipients where message_id = '${messageId}' order by user_id;`).split("\n").map((l) => l.trim()).filter(Boolean);
+  seedMs = Date.now() - t0;
+  console.info(`[row-cap-real-db] seeded ${seeded.length} recipients in ${seedMs} ms`);
+  if (new Set(seeded).size !== AUDIENCE || seeded.length !== AUDIENCE) throw new Error(`seed: wanted ${AUDIENCE} distinct recipients, have ${seeded.length} (${new Set(seeded).size} distinct)`);
+}, 300_000);
 
-  const { data, error } = await adminMessagesTable(admin)
-    .insert({ created_by: null, created_by_email: `row-cap-${T}@talentrah.test`, kind: "service_announcement", title: `Row cap ${T}`, body: "Row cap test.", channels: ["email"], segment_key: "self_test", status: "draft", audience_count: AUDIENCE })
-    .select("id")
-    .single();
-  if (error || !data) throw new Error(`message: ${error?.message}`);
-  messageId = (data as { id: string }).id;
-
-  for (let i = 0; i < seeded.length; i += 250) {
-    const { error: insertError } = await adminMessageRecipientsTable(admin).insert(seeded.slice(i, i + 250).map((user_id) => ({ message_id: messageId, user_id, to_email: true })));
-    if (insertError) throw new Error(`recipients: ${insertError.message}`);
-  }
-}, 900_000);
-
-afterAll(async () => {
-  const errors: string[] = [];
-  if (messageId) {
-    const r = await adminMessageRecipientsTable(admin).delete().eq("message_id", messageId);
-    if (r.error) errors.push(`recipients: ${r.error.message}`);
-    const m = await adminMessagesTable(admin).delete().eq("id", messageId);
-    if (m.error) errors.push(`message: ${m.error.message}`);
-  }
-  await deleteTestUsers(created);
-  if (errors.length) throw new Error(`teardown: ${errors.join("; ")}`);
-}, 900_000);
+afterAll(() => {
+  sql(
+    "teardown",
+    `
+begin;
+delete from public.admin_message_recipients where message_id = '${messageId}';
+delete from public.admin_messages where id = '${messageId}';
+delete from auth.users where email like '${EMAIL_TAG}%';
+commit;
+`,
+  );
+  const left = sql(
+    "teardown check",
+    `select (select count(*) from public.admin_messages where id = '${messageId}') + (select count(*) from public.admin_message_recipients where message_id = '${messageId}') + (select count(*) from auth.users where email like '${EMAIL_TAG}%');`,
+  ).trim();
+  if (left !== "0") throw new Error(`teardown: ${left} rows of this file's own are still there`);
+}, 300_000);
 
 describe("the real store reads past the database's row cap", () => {
   it("1001 queued recipients come back as 1001 distinct ids, in order, with none lost at the page boundary", async () => {
