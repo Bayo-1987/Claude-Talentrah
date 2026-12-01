@@ -78,6 +78,11 @@ function safeToken(value: unknown): string {
   return typeof value === "string" && /^[A-Za-z0-9_]{1,60}$/.test(value) ? value : typeof value === "number" && Number.isInteger(value) ? String(value) : "unknown";
 }
 
+/** The NAMES of the response headers that arrived, as plain lower-case identifiers, sorted, at most 40. Never a value. */
+function safeHeaderNames(headers?: Record<string, string> | null): string[] {
+  return Object.keys(headers ?? {}).filter((n) => /^[A-Za-z0-9_-]{1,60}$/.test(n)).map((n) => n.toLowerCase()).sort().slice(0, 40);
+}
+
 /**
  * Records WHY a quota read gave nothing, in one line, and returns null (the runner still refuses). Only the reason and, for an error, its NAME and HTTP status are written:
  * never a key, an address, a header value or an error message. When the headers are missing it also lists the NAMES of the headers that did arrive, plus the HTTP status.
@@ -87,11 +92,23 @@ function unreadable(reason: QuotaUnreadableReason, name?: unknown, status?: unkn
   if (reason === "thrown_error" || reason === "api_error") parts.push(`name=${safeToken(name)}`);
   if (reason === "api_error") parts.push(`status=${safeToken(status)}`);
   if (reason === "headers_missing") {
-    const names = Object.keys(headers ?? {}).filter((n) => /^[A-Za-z0-9_-]{1,60}$/.test(n)).map((n) => n.toLowerCase()).sort().slice(0, 40);
+    const names = safeHeaderNames(headers);
     parts.push(`header_names=${names.length ? names.join(",") : "none"}`, `status=${safeToken(status)}`);
   }
   console.warn(`[mass-email] quota_unreadable ${parts.join(" ")}`);
   return null;
+}
+
+/**
+ * A reading that has a rate figure but neither a daily nor a monthly one is returned as it always was, but the runner then has no room figure to act on. Records, in one line, the HTTP status, the
+ * header NAMES that arrived and which of the three figures were parsed (y or n), so the first live response says what the provider sent. Names and y/n only: no header value, no figure.
+ */
+function partialQuota(reading: QuotaReading, status: unknown, headers?: Record<string, string> | null): void {
+  const yn = (v: number | null) => (v === null ? "n" : "y");
+  const names = safeHeaderNames(headers);
+  console.warn(
+    `[mass-email] quota_partial status=${safeToken(status)} header_names=${names.length ? names.join(",") : "none"} parsed=rate:${yn(reading.rateRemaining)},daily:${yn(reading.dailyRemaining)},monthly:${yn(reading.monthlyRemaining)}`,
+  );
 }
 
 type BatchClient = NonNullable<ReturnType<typeof getResendClient>>;
@@ -105,7 +122,10 @@ export function createResendMassProvider(getClient: () => BatchClient | null = g
         // A read call, not a send: it costs no email and carries the same response headers.
         const response = await client.domains.list();
         const reading = parseQuotaHeaders(response.headers);
-        if (reading) return reading;
+        if (reading) {
+          if (reading.dailyRemaining === null && reading.monthlyRemaining === null) partialQuota(reading, (response as { status?: unknown }).status, response.headers);
+          return reading;
+        }
         const error = (response as { error?: ProviderError }).error;
         return error ? unreadable("api_error", error.name, error.statusCode) : unreadable("headers_missing", undefined, (response as { status?: unknown }).status, response.headers);
       } catch (thrown) {
