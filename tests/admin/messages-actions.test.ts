@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   required: [] as string[],
   touched: [] as string[],
   emailRuns: [] as string[],
+  /** What the mocked email run answers; null is the default answer, a finished run. */
+  emailResult: null as null | Record<string, unknown>,
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -35,7 +37,7 @@ vi.mock("@/lib/admin/messages", async (importOriginal) => ({
 vi.mock("@/lib/notifications/admin-messages", () => ({
   sendAdminMessageEmail: async (id: string) => {
     h.emailRuns.push(id);
-    return { status: "finished", reason: null, sent: 2, failed: 0, skipped: 0, heldByOpenClaim: 0, remainingQueued: 0, batches: 1 };
+    return h.emailResult ?? { status: "finished", reason: null, sent: 2, failed: 0, skipped: 0, heldByOpenClaim: 0, remainingQueued: 0, batches: 1 };
   },
 }));
 vi.mock("@/app/admin/(protected)/messages/test-send", () => ({ sendTestEmail: async () => "Test sent." }));
@@ -61,6 +63,7 @@ beforeEach(() => {
   h.required = [];
   h.touched = [];
   h.emailRuns = [];
+  h.emailResult = null;
   world.backend.addPerson({ id: "00000000-0000-4000-8000-000000000001" });
   world.backend.addPerson({ id: "00000000-0000-4000-8000-000000000002" });
 });
@@ -245,3 +248,25 @@ describe("the limits", () => {
     expect((await actions.resolveClaimAction(IDLE, form({ claimId: "nope", resolution: "delete_it" }))).message).toMatch(/Pick mark sent/);
   });
 });
+
+describe("what the page says when the email channel refuses to start", () => {
+  const refused = (reason: string) => ({ status: "refused_start", reason, sent: 0, failed: 0, skipped: 0, heldByOpenClaim: 0, remainingQueued: 2, batches: 0 });
+  async function sendWith(reason: string) {
+    const row = await submittedMessage(["email"]);
+    await world.backend.approveAdminMessage({ p_message: row.id, p_actor: APPROVER_ID, p_kind_confirmed: "service_announcement" });
+    h.emailResult = refused(reason);
+    creator();
+    return actions.sendAction(IDLE, form({ id: row.id }));
+  }
+
+  it("quota_fallback_exhausted: no room is left after the share held back for sign-in mail, and it frees up as the last 24 hours pass", async () => {
+    const result = await sendWith("quota_fallback_exhausted");
+    expect(result.message).toBe("Email did not start: no room is left after the share held back for sign-in mail. It frees up as the last 24 hours pass.");
+  });
+
+  it("quota_fallback_ledger_unreadable: the record of emails already sent could not be read, try again", async () => {
+    const result = await sendWith("quota_fallback_ledger_unreadable");
+    expect(result.message).toBe("Email did not start: the record of emails already sent could not be read. Try again.");
+  });
+});
+

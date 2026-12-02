@@ -1,5 +1,6 @@
 import type { AdminMessageRow, AdminRecipientOutcome, ServiceRpcs } from "@/lib/notifications/contract";
 import type { MassStream } from "@/lib/email/mass-send";
+import type { QuotaFallbackSettings } from "@/lib/email/mass-send-config";
 
 /**
  * What the email runner needs from the world, as ports. The runner is written against these so a test can hand it the in-memory database, a fake provider and a fake clock;
@@ -51,6 +52,17 @@ export type RecipientRecord = {
 export interface RecipientDirectory {
   lookup(userIds: readonly string[], stream: MassStream): Promise<Map<string, RecipientRecord>>;
 }
+
+/**
+ * How many mass-email claims the delivery ledger holds, counted with the claim function's own predicates (channel email, kind admin_message, not released): claimed in the last 24 hours
+ * of `now`, and claimed since the start of the UTC month of `now`. A person or an address never appears here, only two counts. Throws when it cannot read.
+ */
+export interface EmailClaimLedger {
+  emailClaimCounts(nowMs: number): Promise<{ claims24h: number; claimsMonth: number }>;
+}
+
+/** Everything the runner needs to estimate room itself when the provider's response carries no daily or monthly figure. Absent = no fallback (the start is refused, as it always was). */
+export type QuotaFallbackDeps = { ledger: EmailClaimLedger; settings: QuotaFallbackSettings };
 
 export type FlagReader = (key: string) => Promise<boolean>;
 

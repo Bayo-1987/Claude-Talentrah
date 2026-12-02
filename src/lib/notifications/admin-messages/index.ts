@@ -1,5 +1,5 @@
 import "server-only";
-import { massSendIdentity, resolveMassSendConfig } from "@/lib/email/mass-send-config";
+import { massSendIdentity, resolveMassSendConfig, resolveQuotaFallback } from "@/lib/email/mass-send-config";
 import { createResendMassProvider } from "@/lib/email/mass-send-provider";
 import { systemClock } from "@/lib/email/mass-send";
 import { isFeatureEnabled } from "@/lib/flags/read";
@@ -13,7 +13,7 @@ import {
   recordAdminMessageProgress,
 } from "@/lib/notifications/contract-db";
 import { runEmailSend, type EmailRunOptions, type EmailRunResult } from "./run-email";
-import { emailSendStoreFromClient, recipientDirectoryFromClient } from "./supabase-ports";
+import { emailClaimLedgerFromClient, emailSendStoreFromClient, recipientDirectoryFromClient } from "./supabase-ports";
 
 /**
  * Runs the email channel of one admin message with the real database, the real provider and the system clock. The caller (the admin Send action, after the start function has
@@ -39,6 +39,7 @@ export async function sendAdminMessageEmail(messageId: string, options?: EmailRu
       log: (line) => console.info(line),
       identity: massSendIdentity(),
       config: resolveMassSendConfig(),
+      quotaFallback: { ledger: emailClaimLedgerFromClient(client), settings: resolveQuotaFallback() },
     },
     messageId,
     options,
