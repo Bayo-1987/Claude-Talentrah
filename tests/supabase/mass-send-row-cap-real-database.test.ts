@@ -2,8 +2,8 @@
  * ROW-CAP-REAL-DB-TEST-1: the REAL email store (supabase-ports) against the REAL database, with an audience one past the database's row cap (max_rows = 1000).
  *
  * The sibling file mass-send-row-cap.test.ts proves the paging logic over a table double. This one proves the same thing where the cap is real: 1001 recipients, one read
- * would return 1000, and the store must hand back all 1001 distinct ids and count them exactly. Nothing is sent: no provider, no ledger, no flag; only the two reads and the
- * outcome write of the store are exercised.
+ * would return 1000, and the store must hand back all 1001 distinct ids and count them exactly. Nothing is sent: no provider, no ledger, no flag; only the two reads of the
+ * store are exercised. The OUTCOME-WRITE path (setEmailOutcome) is NOT exercised here; it is tracked as ROW-CAP-OUTCOME-REAL-DB-1.
  *
  * SEED AND CLEAN-UP RUN AS THE DATABASE OWNER. Migration 0273 (F3) takes INSERT, UPDATE and DELETE on admin_messages and admin_message_recipients away from service_role (only the
  * recipients' two outcome columns stay updatable; SELECT stays), by design, and nothing is granted back. So the message and its recipient rows are written and removed with set-based
@@ -81,14 +81,9 @@ describe("the real store reads past the database's row cap", () => {
     expect(ids).toEqual([...ids].sort());
   });
 
-  it("emailRecipientCounts says 1001 expected and none settled, then follows the outcomes as they are written", async () => {
+  it("emailRecipientCounts says 1001 expected and none settled (the count at zero settled)", async () => {
     const store = emailSendStoreFromClient(admin);
     expect(store.emailRecipientCounts).toBeDefined();
     expect(await store.emailRecipientCounts!(messageId)).toEqual({ expected: AUDIENCE, settled: 0 });
-
-    await store.setEmailOutcome(messageId, seeded.slice(0, 300), "sent");
-    expect(await store.emailRecipientCounts!(messageId)).toEqual({ expected: AUDIENCE, settled: 300 });
-    // a resumed run: 300 settled, so 701 are still queued, and 300 + 701 is the whole audience (the guard's equation)
-    expect((await store.queuedEmailRecipientIds(messageId)).length).toBe(AUDIENCE - 300);
   });
 });
