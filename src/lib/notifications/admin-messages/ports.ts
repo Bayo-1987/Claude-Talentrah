@@ -21,8 +21,13 @@ export type MessageForSend = Pick<AdminMessageRow, "id" | "kind" | "title" | "bo
 
 export interface EmailSendStore {
   getMessage(messageId: string): Promise<MessageForSend | null>;
-  /** The recipients whose email outcome is still empty (and who were prepared for the email channel), in a stable order. Ids only. */
+  /** ALL the recipients whose email outcome is still empty (and who were prepared for the email channel), in a stable order, however many there are. Ids only. */
   queuedEmailRecipientIds(messageId: string): Promise<string[]>;
+  /**
+   * For the runner's completeness guard: how many recipients were prepared for email, and how many of those already have an outcome. Optional so an older double without it
+   * still works; the real store provides it. When present, the runner refuses to finish unless settled + queued equals expected.
+   */
+  emailRecipientCounts?(messageId: string): Promise<{ expected: number; settled: number }>;
   /** Writes one closed-list outcome for the given recipients of this message. */
   setEmailOutcome(messageId: string, userIds: readonly string[], outcome: AdminRecipientOutcome): Promise<void>;
 }

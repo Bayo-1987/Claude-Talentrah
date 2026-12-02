@@ -6,6 +6,9 @@ import type { EmailSendStore, MessageForSend, RecipientDirectory, RecipientRecor
  * The real stores behind the email runner's ports, over a service-role client. The database's own error text is not echoed anywhere: it can carry a value.
  */
 
+/** The database's row cap per read (Supabase max_rows). A page this long means there may be more. */
+export const QUEUE_PAGE_SIZE = 1000;
+
 function fail(what: string): never {
   throw new Error(`admin email send: could not ${what}`);
 }
@@ -22,14 +25,29 @@ export function emailSendStoreFromClient(client: NotificationClient): EmailSendS
     },
 
     async queuedEmailRecipientIds(messageId) {
-      const { data, error } = await adminMessageRecipientsTable(client)
-        .select("user_id")
-        .eq("message_id", messageId)
-        .eq("to_email", true)
-        .is("email_outcome", null)
-        .order("user_id", { ascending: true });
-      if (error) fail("read the queued recipients");
-      return ((data ?? []) as { user_id: string }[]).map((row) => row.user_id);
+      // The database returns at most QUEUE_PAGE_SIZE rows per read (max_rows), so the queue is read in keyset pages: user_id > the last id seen. Not offset paging: an outcome written
+      // by a concurrent run removes rows from this "empty outcome" set, and an offset would then skip people.
+      const ids: string[] = [];
+      let after: string | null = null;
+      for (;;) {
+        let query = adminMessageRecipientsTable(client).select("user_id").eq("message_id", messageId).eq("to_email", true).is("email_outcome", null);
+        if (after !== null) query = query.gt("user_id", after);
+        const { data, error } = await query.order("user_id", { ascending: true }).limit(QUEUE_PAGE_SIZE);
+        if (error) fail("read the queued recipients");
+        const page = ((data ?? []) as { user_id: string }[]).map((row) => row.user_id);
+        ids.push(...page);
+        if (page.length < QUEUE_PAGE_SIZE) return ids;
+        after = page[page.length - 1];
+      }
+    },
+
+    async emailRecipientCounts(messageId) {
+      const head = { count: "exact" as const, head: true };
+      const total = await adminMessageRecipientsTable(client).select("id", head).eq("message_id", messageId).eq("to_email", true);
+      if (total.error) fail("count the email recipients");
+      const settled = await adminMessageRecipientsTable(client).select("id", head).eq("message_id", messageId).eq("to_email", true).not("email_outcome", "is", null);
+      if (settled.error) fail("count the settled email recipients");
+      return { expected: total.count ?? 0, settled: settled.count ?? 0 };
     },
 
     async setEmailOutcome(messageId, userIds, outcome: AdminRecipientOutcome) {
