@@ -65,3 +65,45 @@ export function massSendIdentity(env: Record<string, string | undefined> = proce
   const replyTo = (env.MASS_EMAIL_REPLY_TO ?? "").trim();
   return { from, replyTo: replyTo || null };
 }
+
+/* ------------------------------------------------------------------ */
+/* The quota fallback (MASS-EMAIL-QUOTA-FALLBACK-1).                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * What the sender leaves for everything else on the provider's key (sign-in mail, receipts, digests, alerts): the provider's limit minus the owner's own cap and ceiling (100 - 50 a day, 3,000 -
+ * 2,000 a month), so mass mail never takes more than half the daily quota. An estimate, not a measurement: the ledger cannot see mail that does not go through the mass sender.
+ */
+export const DEFAULT_SIGNIN_RESERVE_DAY = 50;
+export const DEFAULT_SIGNIN_RESERVE_MONTH = 1000;
+
+export type QuotaFallbackSettings = {
+  /** False only when `MASS_EMAIL_QUOTA_FALLBACK` is the literal "off" (any case): then absent quota headers refuse the start, as before the fallback existed. */
+  enabled: boolean;
+  dailyLimit: number;
+  monthlyLimit: number;
+  reserveDay: number;
+  reserveMonth: number;
+};
+
+/** A whole number of at least 0; anything else (unset, empty, text, negative, fractional) is the default. */
+function reserveFromEnv(value: string | undefined, fallback: number): number {
+  const text = (value ?? "").trim();
+  return /^\d{1,9}$/.test(text) ? Number(text) : fallback;
+}
+
+/** The provider's limit, as the provider module reads it: a whole number above 0, else the default. */
+function limitFromEnv(value: string | undefined, fallback: number): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+export function resolveQuotaFallback(env: Record<string, string | undefined> = process.env): QuotaFallbackSettings {
+  return {
+    enabled: (env.MASS_EMAIL_QUOTA_FALLBACK ?? "").trim().toLowerCase() !== "off",
+    dailyLimit: limitFromEnv(env.MASS_EMAIL_PROVIDER_DAILY_LIMIT, DEFAULT_PROVIDER_DAILY_LIMIT),
+    monthlyLimit: limitFromEnv(env.MASS_EMAIL_PROVIDER_MONTHLY_LIMIT, DEFAULT_PROVIDER_MONTHLY_LIMIT),
+    reserveDay: reserveFromEnv(env.MASS_EMAIL_SIGNIN_RESERVE, DEFAULT_SIGNIN_RESERVE_DAY),
+    reserveMonth: reserveFromEnv(env.MASS_EMAIL_SIGNIN_RESERVE_MONTH, DEFAULT_SIGNIN_RESERVE_MONTH),
+  };
+}

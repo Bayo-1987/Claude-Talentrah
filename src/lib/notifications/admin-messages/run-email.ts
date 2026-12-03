@@ -15,7 +15,7 @@ import {
   type QuotaReading,
 } from "@/lib/email/mass-send";
 import { NOTIFICATION_FLAGS, type AdminRecipientOutcome } from "@/lib/notifications/contract";
-import type { EmailRunRpcs, EmailSendStore, FlagReader, MessageForSend, RecipientDirectory, RecipientRecord } from "./ports";
+import type { EmailRunRpcs, EmailSendStore, FlagReader, MessageForSend, QuotaFallbackDeps, RecipientDirectory, RecipientRecord } from "./ports";
 
 /**
  * Sends one admin message's EMAIL channel, in paced batches.
@@ -77,6 +77,11 @@ export type EmailRunDeps = {
   /** Null when `MASS_EMAIL_FROM` is not configured: the run refuses to start. */
   identity: MassSendIdentity | null;
   config: MassSendConfig;
+  /**
+   * What the runner needs to estimate its own room when the provider's response carries no daily and no monthly figure (MASS-EMAIL-QUOTA-FALLBACK-1). Absent, or `settings.enabled` false:
+   * such a response refuses the start with quota_headers_absent, exactly as before the fallback existed. With any provider figure it is never consulted.
+   */
+  quotaFallback?: QuotaFallbackDeps;
 };
 
 export type EmailRunOptions = {
@@ -101,6 +106,26 @@ async function flagsOpen(deps: EmailRunDeps, message: MessageForSend): Promise<b
 
 function emptyResult(status: EmailRunStatus, reason: string | null, queued = 0): EmailRunResult {
   return { status, reason, sent: 0, failed: 0, skipped: 0, heldByOpenClaim: 0, remainingQueued: queued, batches: 0 };
+}
+
+/**
+ * The fallback's estimate, from the delivery ledger: min(daily limit - claims24h - reserveDay, monthly limit - claimsMonth - reserveMonth), never below 0. Null when the ledger cannot be read or
+ * answers with anything but whole, non-negative counts: a number we cannot trust is not an estimate. Nothing but two counts is ever returned or logged.
+ */
+async function estimateRoomFromLedger(fallback: QuotaFallbackDeps, nowMs: number): Promise<{ claims24h: number; claimsMonth: number; room: number } | null> {
+  let counts: { claims24h: number; claimsMonth: number } | undefined;
+  try {
+    counts = await fallback.ledger.emailClaimCounts(nowMs);
+  } catch {
+    return null;
+  }
+  const claims24h = counts?.claims24h;
+  const claimsMonth = counts?.claimsMonth;
+  if (typeof claims24h !== "number" || !Number.isInteger(claims24h) || claims24h < 0) return null;
+  if (typeof claimsMonth !== "number" || !Number.isInteger(claimsMonth) || claimsMonth < 0) return null;
+  const s = fallback.settings;
+  const room = Math.max(0, Math.min(s.dailyLimit - claims24h - s.reserveDay, s.monthlyLimit - claimsMonth - s.reserveMonth));
+  return { claims24h, claimsMonth, room };
 }
 
 export async function runEmailSend(deps: EmailRunDeps, messageId: string, options: EmailRunOptions = {}): Promise<EmailRunResult> {
@@ -132,8 +157,25 @@ export async function runEmailSend(deps: EmailRunDeps, messageId: string, option
   // Refuses to start without the provider's quota: absent headers mean "do not know how much is left", and not knowing is not permission.
   let quota: QuotaReading | null = await provider.readQuota();
   let room = quotaRoom(quota);
-  if (room === null) return refuse("quota_headers_absent");
-  if (room < MIN_REMAINING_TO_START) return refuse("provider_quota_exhausted");
+  // The fallback runs ONLY when the provider gave no daily and no monthly figure. With any figure the lines below are what they always were and the ledger is never read.
+  let usingFallback = false;
+  let fallbackRoom = 0;
+  if (room === null) {
+    const fallback = deps.quotaFallback;
+    if (!fallback || !fallback.settings.enabled) return refuse("quota_headers_absent");
+    // THE CLAIM FUNCTION IS THE HARD GATE; this room is only an ESTIMATE of what the provider still has. The database's 24-hour cap and monthly ceiling are still enforced, under a lock, on every
+    // single claim below, whatever this number says. The estimate can only make the run stop EARLIER (it holds back a reserve for sign-in and other mail the ledger cannot see); it can never
+    // send anything the claim function would refuse, and it never releases or alters a claim.
+    const estimate = await estimateRoomFromLedger(fallback, clock.now());
+    if (!estimate) return refuse("quota_fallback_ledger_unreadable");
+    log(`[mass-email] fallback message=${message.id} subject=${subject} claims24h=${estimate.claims24h} claimsMonth=${estimate.claimsMonth} reserveDay=${fallback.settings.reserveDay} reserveMonth=${fallback.settings.reserveMonth} room=${estimate.room}`);
+    if (estimate.room < MIN_REMAINING_TO_START) return refuse("quota_fallback_exhausted");
+    usingFallback = true;
+    fallbackRoom = estimate.room;
+    room = fallbackRoom;
+  } else if (room < MIN_REMAINING_TO_START) {
+    return refuse("provider_quota_exhausted");
+  }
 
   const pacer = createPacer(clock, deps.config.gapMs);
   const result = emptyResult("finished", null, queued.length);
@@ -163,8 +205,9 @@ export async function runEmailSend(deps: EmailRunDeps, messageId: string, option
     // 2. flags, for every batch
     if (!(await flagsOpen(deps, message))) return stop("stopped_flag", "flag_off");
 
-    room = quotaRoom(quota);
-    if (room !== null && room < MIN_REMAINING_TO_START) return stop("stopped_provider_quota", "provider_quota_exhausted");
+    // On the fallback the runner's own counter is the room: a provider reply that carries no daily or monthly figure (a rate-only reply) must never turn it back into "unknown".
+    room = usingFallback ? fallbackRoom : quotaRoom(quota);
+    if (room !== null && room < MIN_REMAINING_TO_START) return stop("stopped_provider_quota", usingFallback ? "quota_fallback_exhausted" : "provider_quota_exhausted");
     const size = room === null ? deps.config.perRequest : Math.min(deps.config.perRequest, room);
     const chunk = queued.slice(cursor, cursor + size);
     cursor += chunk.length;
@@ -219,9 +262,17 @@ export async function runEmailSend(deps: EmailRunDeps, messageId: string, option
       }
       sentNow = outcome.sent;
       unaddressableNow = outcome.unaddressable;
-      // The provider's own report wins; without one, count down from what was known.
-      if (outcome.quota) quota = outcome.quota;
-      else if (room !== null) quota = { rateRemaining: null, dailyRemaining: Math.max(0, room - outcome.sent), monthlyRemaining: null };
+      if (usingFallback) {
+        // Count down from what was sent. A figure the provider's reply DOES carry can only lower the room, never raise it above the estimate.
+        fallbackRoom = Math.max(0, fallbackRoom - outcome.sent);
+        const reported = quotaRoom(outcome.quota);
+        if (reported !== null) fallbackRoom = Math.min(fallbackRoom, reported);
+      } else if (outcome.quota) {
+        // The provider's own report wins; without one, count down from what was known.
+        quota = outcome.quota;
+      } else if (room !== null) {
+        quota = { rateRemaining: null, dailyRemaining: Math.max(0, room - outcome.sent), monthlyRemaining: null };
+      }
       settled += outcome.sent + outcome.unaddressable;
       result.sent += outcome.sent;
       result.skipped += outcome.unaddressable;

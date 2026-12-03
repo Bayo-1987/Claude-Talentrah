@@ -1,6 +1,6 @@
-import { adminMessageRecipientsTable, adminMessagesTable, type NotificationClient } from "@/lib/notifications/contract-db";
+import { adminMessageRecipientsTable, adminMessagesTable, deliveriesTable, type NotificationClient } from "@/lib/notifications/contract-db";
 import type { AdminRecipientOutcome } from "@/lib/notifications/contract";
-import type { EmailSendStore, MessageForSend, RecipientDirectory, RecipientRecord } from "./ports";
+import type { EmailClaimLedger, EmailSendStore, MessageForSend, RecipientDirectory, RecipientRecord } from "./ports";
 
 /**
  * The real stores behind the email runner's ports, over a service-role client. The database's own error text is not echoed anywhere: it can carry a value.
@@ -93,6 +93,27 @@ export function recipientDirectoryFromClient(client: NotificationClient): Recipi
         });
       }
       return out;
+    },
+  };
+}
+
+/**
+ * The delivery ledger's mass-email claim counts, with the claim function's own predicates (migration 0265): channel email, kind admin_message, released_at null; the 24-hour window is
+ * claimed_at > now - 24h and the month is claimed_at >= the first instant of the UTC month. Two head counts, no rows, no person.
+ */
+export function emailClaimLedgerFromClient(client: NotificationClient): EmailClaimLedger {
+  return {
+    async emailClaimCounts(nowMs) {
+      const now = new Date(nowMs);
+      const dayAgo = new Date(nowMs - 24 * 3_600_000).toISOString();
+      const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
+      const head = { count: "exact" as const, head: true };
+      const open = () => deliveriesTable(client).select("id", head).eq("kind", "admin_message").eq("channel", "email").is("released_at", null);
+      const day = await open().gt("claimed_at", dayAgo);
+      if (day.error || day.count === null) fail("count the mass-email claims of the last 24 hours");
+      const month = await open().gte("claimed_at", monthStart);
+      if (month.error || month.count === null) fail("count the mass-email claims of this month");
+      return { claims24h: day.count, claimsMonth: month.count };
     },
   };
 }

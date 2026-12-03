@@ -278,7 +278,11 @@ async function runEmail(id: string, actor: AdminActor, options?: { finishWhenDon
         ? "Email did not start: no sender address is configured."
         : result.reason === "provider_quota_exhausted"
           ? "Email did not start: the mail provider has no room left."
-          : "Email did not start: the mail provider's quota could not be read.";
+          : result.reason === "quota_fallback_exhausted"
+            ? "Email did not start: no room is left after the share held back for sign-in mail. It frees up as the last 24 hours pass."
+            : result.reason === "quota_fallback_ledger_unreadable"
+              ? "Email did not start: the record of emails already sent could not be read. Try again."
+              : "Email did not start: the mail provider's quota could not be read.";
     case "stopped_flag":
       return `Email stopped because a switch it needs was turned off (${counts}).`;
     case "stopped_provider_quota":
