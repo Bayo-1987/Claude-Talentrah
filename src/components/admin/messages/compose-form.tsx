@@ -18,6 +18,7 @@ const SEGMENT_LABEL: Record<string, string> = {
   signed_up_since: "People who signed up since a date",
   country: "People in the countries I choose",
   self_test: "Only me (a test)",
+  test_accounts: "The test accounts on the owner's list (at most 5)",
 };
 
 const box = "min-h-11 border-[1.5px] border-ink bg-card px-3.5 py-2.5 font-body text-[15px] text-ink";

@@ -230,6 +230,7 @@ export const EXPORT_MANIFEST: readonly ExportTable[] = [
  */
 export const EXCLUDED_TABLES: Record<string, string> = {
   ad_campaigns: "an organisation's campaign; the person is only its creator",
+  admin_test_accounts: "the owner's list of at most five test accounts (0285): an internal id list the app never reads or writes, written only by owner-run SQL; not content of the person's",
   applicant_messages: "an organisation's record of a message it sent to an applicant (0256); the person is only the employer member who sent it. What an employer wrote to the person is not included either (see the README)",
   data_export_files: "the state of an admin-produced export (0263): ids, a status and times; no content of the person's",
   employer_job_feed_attempts: "an organisation's feed connection attempt (0246); the person is only who tried",
