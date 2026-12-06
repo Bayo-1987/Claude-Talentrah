@@ -42,12 +42,13 @@ describe("the files exist", () => {
   });
 });
 
-describe("the app can read the table only with the service key, and nobody can change it or touch its trigger function", () => {
+describe("the service key can read the table and nothing else; nobody can change it or reach its trigger function", () => {
   const GRANTEES = ["public", "anon", "authenticated", "service_role"] as const;
   const oid = (g: string) => (g === "public" ? "0" : `(select r.oid from pg_roles r where r.rolname = '${g}')`);
   const ROLES = ["anon", "authenticated", "service_role"] as const;
   const lines: string[] = [BASE, persons(1)];
   for (const g of GRANTEES) {
+    // every privilege the grantee holds on the table, sorted and joined: 'SELECT' for service_role, 'none' for the rest
     lines.push(scalar(`tbl_${g}`, `select coalesce(string_agg(a.privilege_type, ',' order by a.privilege_type), 'none') from pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a where c.oid = '${T}'::regclass and a.grantee = ${oid(g)}`));
     lines.push(scalar(`fn_${g}`, `select count(*) from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where p.oid = '${CAP_FN}'::regprocedure and a.grantee = ${oid(g)}`));
   }
@@ -56,7 +57,7 @@ describe("the app can read the table only with the service key, and nobody can c
   for (const role of ROLES) {
     lines.push(
       asRole(role, [
-        // service_role may read the list (it is empty here); anon and authenticated may not
+        // the one allowed read: service_role gets the (empty) list back; anon and authenticated are refused
         role === "service_role" ? scalar(`${role}_select`, count()) : probe(`${role}_select`, `select * from ${T}`, "42501"),
         probe(`${role}_insert`, `insert into ${T} (user_id) values ('${P(1)}')`, "42501"),
         probe(`${role}_update`, `update ${T} set added_at = now()`, "42501"),
@@ -70,18 +71,65 @@ describe("the app can read the table only with the service key, and nobody can c
   const r = replay0265(lines.join("\n"));
 
   it("ran", () => expect(r.ok, r.stderr).toBe(true));
-  it.each(GRANTEES)("%s holds exactly the right privileges on the table (service_role: SELECT only; the rest: none) and none on the cap function (aclexplode)", (g) => {
-    expect(r.res[`tbl_${g}`]).toBe(g === "service_role" ? "SELECT" : "none");
+  it("service_role holds SELECT on the table and nothing else (aclexplode)", () => {
+    expect(r.res.tbl_service_role).toBe("SELECT");
+  });
+  it.each(["public", "anon", "authenticated"] as const)("%s holds no privilege on the table (empty aclexplode)", (g) => {
+    expect(r.res[`tbl_${g}`]).toBe("none");
+  });
+  it.each(GRANTEES)("%s holds no privilege on the cap function (empty aclexplode)", (g) => {
     expect(r.res[`fn_${g}`]).toBe("0");
   });
   it("row level security is on and there is no policy", () => {
     expect(r.res.rls).toBe("true");
     expect(r.res.policies).toBe("0");
   });
-  it.each(ROLES)("as %s, insert, update, delete, truncate and the cap function are refused (42501); select is refused except for service_role, which reads the empty list", (role) => {
+  it("as service_role, select is allowed (an empty list reads as zero rows)", () => {
+    expect(r.res.service_role_select).toBe("0");
+  });
+  it.each(["anon", "authenticated"] as const)("as %s, select is refused (42501)", (role) => {
+    expect(r.res[`${role}_select`], `${role} select`).toBe("ok");
+  });
+  it.each(ROLES)("as %s, insert, update, delete, truncate and the cap function are refused (42501) and the table stays empty", (role) => {
     for (const op of ["insert", "update", "delete", "truncate", "cap_fn"]) expect(r.res[`${role}_${op}`], `${role} ${op}`).toBe("ok");
-    expect(r.res[`${role}_select`], `${role} select`).toBe(role === "service_role" ? "0" : "ok");
     expect(r.res.still_empty).toBe("0");
+  });
+});
+
+describe("the way the API reaches the table: the service key reads the list and a write is refused", () => {
+  // PostgREST runs each request as the role in the token, with the claims set for the transaction; this does the same on a table that holds two listed accounts.
+  const claims = `select set_config('request.jwt.claims', '{"role":"service_role"}', true);`;
+  const r = replay0265(
+    [
+      BASE,
+      persons(1, 2, 3),
+      listed(1, 2),
+      asRole("service_role", [
+        claims,
+        scalar("api_count", count()),
+        scalar("api_ids", `select string_agg(user_id::text, ',' order by user_id) from ${T}`),
+        scalar("api_filtered", `select count(*) from ${T} where user_id = '${P(2)}'`),
+        probe("api_insert", `insert into ${T} (user_id) values ('${P(3)}')`, "42501"),
+        probe("api_update", `update ${T} set added_at = now()`, "42501"),
+        probe("api_delete", `delete from ${T} where user_id = '${P(1)}'`, "42501"),
+      ]),
+      scalar("after_count", count()),
+      scalar("after_ids", `select string_agg(user_id::text, ',' order by user_id) from ${T}`),
+    ].join("\n"),
+  );
+
+  it("ran", () => expect(r.ok, r.stderr).toBe(true));
+  it("a select as service_role returns the listed rows, whole and filtered", () => {
+    expect(r.res.api_count).toBe("2");
+    expect(r.res.api_ids).toBe(set([1, 2]));
+    expect(r.res.api_filtered).toBe("1");
+  });
+  it("an insert, an update and a delete as service_role are refused (42501)", () => {
+    for (const op of ["insert", "update", "delete"]) expect(r.res[`api_${op}`], op).toBe("ok");
+  });
+  it("the list is exactly what it was before the refused writes", () => {
+    expect(r.res.after_count).toBe("2");
+    expect(r.res.after_ids).toBe(set([1, 2]));
   });
 });
 
