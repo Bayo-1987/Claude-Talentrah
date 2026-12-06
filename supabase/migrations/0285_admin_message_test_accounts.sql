@@ -2,7 +2,7 @@
 --
 -- ── WHAT THIS CHANGES ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 --   NEW TABLE   public.admin_test_accounts (user_id uuid primary key references profiles on delete cascade, added_at). The list is written ONLY by owner-run SQL: row level security is on with
---               no policy, and nothing is granted on it to any role (not public, anon, authenticated or service_role), so the app cannot read or change it. Only the resolver below reads it,
+--               no policy, and the ONLY privilege granted on it is SELECT for service_role (nothing to public, anon or authenticated; no insert, update, delete, truncate, references or trigger for anyone), so the service key can read the list but nothing the app holds can change it. The resolver below reads it,
 --               as its owner (security definer).
 --   NEW TRIGGER admin_test_accounts_cap (before insert, for each row): at most FIVE rows. It takes its own advisory lock (not the mass-email one), so two sessions inserting at once are
 --               serialised and the second counts the first's committed row. One statement inserting six rows is refused too (each row sees the rows before it).
@@ -43,6 +43,7 @@ create table public.admin_test_accounts (
 );
 alter table public.admin_test_accounts enable row level security;
 revoke all on table public.admin_test_accounts from public, anon, authenticated, service_role;
+grant select on table public.admin_test_accounts to service_role;
 
 create or replace function public.admin_test_accounts_cap()
 returns trigger
@@ -236,17 +237,20 @@ $segment$;
 revoke all on function public.resolve_admin_segment(text, jsonb, uuid) from public, anon, authenticated, service_role;
 grant execute on function public.resolve_admin_segment(text, jsonb, uuid) to service_role;
 
--- Self-check: stops the migration (and so rolls it back) if anything it is meant to leave behind is missing or open. It states facts from the catalogs and hard-codes no privilege name.
+-- Self-check: stops the migration (and so rolls it back) if anything it is meant to leave behind is missing or open. It states facts from the catalogs (aclexplode), never from a grant it just made.
 do $$
 declare
   v_grantee text;
 begin
-  -- No role the app uses holds ANY privilege on the table or on its trigger function (an empty aclexplode result for each; PUBLIC is grantee 0).
+  -- The table: service_role holds exactly {SELECT}; anon, authenticated and PUBLIC (grantee 0) hold nothing; so nobody holds INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES or TRIGGER.
+  -- The trigger function: no one holds anything. Every check reads aclexplode, so a privilege reached any other way (a default, a role membership) would show too.
   foreach v_grantee in array array['public', 'anon', 'authenticated', 'service_role'] loop
-    if exists (select 1 from pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
-               where c.oid = 'public.admin_test_accounts'::regclass
-                 and a.grantee = case v_grantee when 'public' then 0 else (select r.oid from pg_roles r where r.rolname = v_grantee) end) then
-      raise exception '0285: % must hold no privilege on admin_test_accounts', v_grantee;
+    if (select coalesce(pg_catalog.string_agg(a.privilege_type, ',' order by a.privilege_type), '')
+          from pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+         where c.oid = 'public.admin_test_accounts'::regclass
+           and a.grantee = case v_grantee when 'public' then 0 else (select r.oid from pg_roles r where r.rolname = v_grantee) end)
+       is distinct from (case when v_grantee = 'service_role' then 'SELECT' else '' end) then
+      raise exception '0285: % must hold %on admin_test_accounts', v_grantee, case when v_grantee = 'service_role' then 'exactly SELECT ' else 'no privilege ' end;
     end if;
     if exists (select 1 from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
                where p.oid = 'public.admin_test_accounts_cap()'::regprocedure

@@ -101,8 +101,10 @@ describe("what migration 0285 may change in the resolver, and what it must leave
     expect(sql0285).not.toContain("mass_email_cap");
   });
 
-  it("nothing is granted on the new table or its trigger function, and everything is revoked from every role the app uses", () => {
-    expect(sql0285).not.toMatch(/\bgrant\b[^;]*admin_test_accounts/i);
+  it("the only grant on the new table is SELECT for service_role, after everything is revoked; nothing is granted on its trigger function", () => {
+    const code = sql0285.split("\n").filter((l) => !l.trimStart().startsWith("--")).join("\n");
+    expect(code.match(/\bgrant\b[^;]*admin_test_accounts[^;]*;/gi)).toEqual(["grant select on table public.admin_test_accounts to service_role;"]);
+    expect(code.indexOf("revoke all on table public.admin_test_accounts")).toBeLessThan(code.indexOf("grant select on table public.admin_test_accounts"));
     expect(sql0285).toMatch(/revoke all on table public\.admin_test_accounts from public, anon, authenticated, service_role;/);
     expect(sql0285).toMatch(/revoke all on function public\.admin_test_accounts_cap\(\) from public, anon, authenticated, service_role;/);
   });

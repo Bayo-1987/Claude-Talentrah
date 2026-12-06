@@ -42,13 +42,13 @@ describe("the files exist", () => {
   });
 });
 
-describe("nobody the app uses can touch the table or its trigger function", () => {
+describe("the app can read the table only with the service key, and nobody can change it or touch its trigger function", () => {
   const GRANTEES = ["public", "anon", "authenticated", "service_role"] as const;
   const oid = (g: string) => (g === "public" ? "0" : `(select r.oid from pg_roles r where r.rolname = '${g}')`);
   const ROLES = ["anon", "authenticated", "service_role"] as const;
   const lines: string[] = [BASE, persons(1)];
   for (const g of GRANTEES) {
-    lines.push(scalar(`tbl_${g}`, `select count(*) from pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a where c.oid = '${T}'::regclass and a.grantee = ${oid(g)}`));
+    lines.push(scalar(`tbl_${g}`, `select coalesce(string_agg(a.privilege_type, ',' order by a.privilege_type), 'none') from pg_class c, aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a where c.oid = '${T}'::regclass and a.grantee = ${oid(g)}`));
     lines.push(scalar(`fn_${g}`, `select count(*) from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a where p.oid = '${CAP_FN}'::regprocedure and a.grantee = ${oid(g)}`));
   }
   lines.push(scalar("rls", `select relrowsecurity from pg_class where oid = '${T}'::regclass`));
@@ -56,10 +56,12 @@ describe("nobody the app uses can touch the table or its trigger function", () =
   for (const role of ROLES) {
     lines.push(
       asRole(role, [
-        probe(`${role}_select`, `select * from ${T}`, "42501"),
+        // service_role may read the list (it is empty here); anon and authenticated may not
+        role === "service_role" ? scalar(`${role}_select`, count()) : probe(`${role}_select`, `select * from ${T}`, "42501"),
         probe(`${role}_insert`, `insert into ${T} (user_id) values ('${P(1)}')`, "42501"),
         probe(`${role}_update`, `update ${T} set added_at = now()`, "42501"),
         probe(`${role}_delete`, `delete from ${T}`, "42501"),
+        probe(`${role}_truncate`, `truncate ${T}`, "42501"),
         probe(`${role}_cap_fn`, `select ${CAP_FN}`, "42501"),
       ]),
     );
@@ -68,16 +70,17 @@ describe("nobody the app uses can touch the table or its trigger function", () =
   const r = replay0265(lines.join("\n"));
 
   it("ran", () => expect(r.ok, r.stderr).toBe(true));
-  it.each(GRANTEES)("%s holds no privilege on the table and none on the cap function (empty aclexplode)", (g) => {
-    expect(r.res[`tbl_${g}`]).toBe("0");
+  it.each(GRANTEES)("%s holds exactly the right privileges on the table (service_role: SELECT only; the rest: none) and none on the cap function (aclexplode)", (g) => {
+    expect(r.res[`tbl_${g}`]).toBe(g === "service_role" ? "SELECT" : "none");
     expect(r.res[`fn_${g}`]).toBe("0");
   });
   it("row level security is on and there is no policy", () => {
     expect(r.res.rls).toBe("true");
     expect(r.res.policies).toBe("0");
   });
-  it.each(ROLES)("as %s, select, insert, update, delete and the cap function are all refused (42501)", (role) => {
-    for (const op of ["select", "insert", "update", "delete", "cap_fn"]) expect(r.res[`${role}_${op}`], `${role} ${op}`).toBe("ok");
+  it.each(ROLES)("as %s, insert, update, delete, truncate and the cap function are refused (42501); select is refused except for service_role, which reads the empty list", (role) => {
+    for (const op of ["insert", "update", "delete", "truncate", "cap_fn"]) expect(r.res[`${role}_${op}`], `${role} ${op}`).toBe("ok");
+    expect(r.res[`${role}_select`], `${role} select`).toBe(role === "service_role" ? "0" : "ok");
     expect(r.res.still_empty).toBe("0");
   });
 });
