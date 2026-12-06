@@ -87,8 +87,9 @@ function composeInput(formData: FormData) {
   if (segmentKey === "inactive_seekers" && (days === 30 || days === 60 || days === 90)) params.days = days;
   const since = field(formData, "segmentSince");
   if (segmentKey === "signed_up_since" && since) params.since = since;
-  const country = field(formData, "segmentCountry");
-  if (segmentKey === "country" && country) params.country = country;
+  // The countries chosen in the multi-select (a checkbox each, all under one name). Only the countries audience reads them; the service checks every value against the list.
+  const countries = formData.getAll("segmentCountries").map(String);
+  if (segmentKey === "country" && countries.length > 0) params.countries = countries;
   return {
     kind,
     title: field(formData, "title"),

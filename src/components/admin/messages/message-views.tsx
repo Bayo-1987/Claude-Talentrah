@@ -10,6 +10,7 @@ import { DeliveryClaimsPanel, StaleClaimsPanel } from "./stale-claims-panel";
 import { SelfSendNotice } from "./self-send-notice";
 import { isSelfApproved } from "@/lib/admin/messages/self-send";
 import { OUTCOME_LABEL, type OutcomeCounts } from "./outcome-counts";
+import { describeAudience } from "@/lib/admin/messages/countries";
 import { COUNTS_ONLY_NOTE, KIND_LABEL, QUIET_HOURS_SENTENCE, STATUS_LABEL, SWITCHED_OFF_NOTICE, pausedSentence, switchedOffReason } from "./texts";
 
 export type MessageActions = {
@@ -86,6 +87,22 @@ function CountsBlock({ title, counts }: { title: string; counts: OutcomeCounts["
   );
 }
 
+/** Who the message is aimed at: in words, and for a list of countries the full list on request. Names only; never a person. */
+function AudienceLine({ message }: { message: Pick<AdminMessageRow, "segment_key" | "segment_params"> }) {
+  const { summary, items } = describeAudience(message.segment_key, message.segment_params);
+  return (
+    <div className="text-[15px]">
+      <p>Audience: {summary}</p>
+      {items.length > 1 && (
+        <details className="text-[13.5px] text-ink-soft">
+          <summary className="min-h-11 cursor-pointer">Show the {items.length} entries</summary>
+          <p>{items.join(", ")}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
 const CANCELLABLE = new Set(["draft", "prepared", "submitted", "approved", "paused_email_cap", "paused_email_ceiling"]);
 
 export function MessageDetailView(props: {
@@ -122,6 +139,7 @@ export function MessageDetailView(props: {
 
       <BorderedCard className="flex flex-col gap-3 p-5">
         <EyebrowLabel>Counts</EyebrowLabel>
+        <AudienceLine message={m} />
         <p className="text-[15px]">Audience: {m.audience_count}. Sent {m.sent_count}, failed {m.failed_count}, skipped {m.skipped_count}.</p>
         <p className="text-[14px] text-ink-soft">In the app {counts.inapp} · push {counts.push} · email {counts.email} ({counts.queuedEmail} still queued)</p>
         {(counts.unknownOutcome ?? 0) > 0 && <p className="text-[14px] text-ink-soft">Outcome unknown: {counts.unknownOutcome}</p>}

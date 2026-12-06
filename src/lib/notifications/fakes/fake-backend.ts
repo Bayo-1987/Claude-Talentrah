@@ -51,6 +51,7 @@ import {
   type SessionRpcs,
   type UnsubscribeStream,
 } from "../contract";
+import { COUNTRY_DISPLAY_NAMES } from "@/lib/jobs/countries";
 import { hourInZone, isKnownTimeZone } from "@/lib/format/datetime";
 import {
   NOTIFICATION_RPCS,
@@ -170,6 +171,46 @@ export function isCalendarDate(value: unknown): value is string {
 
 /** The age after which an open e-mail claim may be resolved by hand: the contract's constant (N1-R34); the database holds the same figure as a literal. */
 const STALE_CLAIM_AGE_MS = STALE_CLAIM_MIN_AGE_MINUTES * 60 * 1000;
+
+/* ---- the country audience (migration 0280) ---- */
+
+/** Spaces only, like the database's btrim: a value padded with a tab is NOT trimmed (the known edge, unchanged from the old key). */
+const btrimSpaces = (text: string) => text.replace(/^ +| +$/g, "");
+const foldCountry = (text: string) => btrimSpaces(text).toLowerCase();
+/** Null, or only whitespace of any kind (including the no-break space). */
+const isBlankCountry = (country: string | null) => country === null || /^[\s\u00a0]*$/.test(country);
+const LISTED_COUNTRIES: ReadonlySet<string> = new Set(COUNTRY_DISPLAY_NAMES.map(foldCountry));
+
+/**
+ * Who a `country` audience reaches, as a test on a profile's country. The old key `country` is read exactly as before ('' and 'other' reach nobody). The new key `countries` is a list of
+ * 1 to 252 entries; each is a listed name, "no country set" or "other" (case-insensitive, trimmed); anything else is refused (22023). "Other" is every non-blank value that is none of the 250
+ * listed names, whether or not those names were ticked.
+ */
+function countryPredicate(params: Record<string, unknown>, rpc: RpcKey): (country: string | null) => boolean {
+  if (!("countries" in params)) {
+    const wanted = foldCountry(typeof params.country === "string" ? params.country : "");
+    return (country) => wanted !== "" && wanted !== "other" && country !== null && foldCountry(country) === wanted;
+  }
+  const list = params.countries;
+  if ("country" in params || !Array.isArray(list) || list.length < 1 || list.length > 252) throw fail("invalid_parameter", "22023", null, rpc);
+  let wantBlank = false;
+  let wantOther = false;
+  const wanted = new Set<string>();
+  for (const entry of list) {
+    if (typeof entry !== "string") throw fail("invalid_parameter", "22023", null, rpc);
+    const name = foldCountry(entry);
+    if (name === "") throw fail("invalid_parameter", "22023", null, rpc);
+    if (name === "no country set") wantBlank = true;
+    else if (name === "other") wantOther = true;
+    else if (LISTED_COUNTRIES.has(name)) wanted.add(name);
+    else throw fail("invalid_parameter", "22023", null, rpc);
+  }
+  return (country) => {
+    if (isBlankCountry(country)) return wantBlank;
+    const name = foldCountry(country as string);
+    return wanted.has(name) || (wantOther && !LISTED_COUNTRIES.has(name));
+  };
+}
 
 export class FakeNotificationBackend implements ServiceRpcs {
   deliveries: NotificationDeliveryRow[] = [];
@@ -632,13 +673,14 @@ export class FakeNotificationBackend implements ServiceRpcs {
     if (!ADMIN_SEGMENT_KEYS.includes(args.p_key)) throw fail("invalid_parameter", "22023", null, rpc);
     const params = args.p_params;
     // Unknown parameter keys are refused, not ignored.
-    if (Object.keys(params).some((key) => key !== "days" && key !== "since" && key !== "country")) {
+    if (Object.keys(params).some((key) => key !== "days" && key !== "since" && key !== "country" && key !== "countries")) {
       throw fail("invalid_parameter", "22023", null, rpc);
     }
     // The parameters of a segment are checked whatever the audience is (the database checks them before it reads a single row): a window that is not 30, 60 or 90, or a date that does not parse, is 22023 even when nobody matches.
     if (args.p_key === "inactive_seekers" && params.days !== 30 && params.days !== 60 && params.days !== 90) throw fail("invalid_parameter", "22023", null, rpc);
     if (args.p_key === "signed_up_since" && !isCalendarDate(params.since)) throw fail("invalid_parameter", "22023", null, rpc);
     const now = this.now().getTime();
+    const countryMatches = args.p_key === "country" ? countryPredicate(params as Record<string, unknown>, rpc) : null;
     const matches = [...this.people.values()].filter((person) => {
       if (person.deletionRequested || person.isQa) return false; // every segment
       switch (args.p_key) {
@@ -659,11 +701,8 @@ export class FakeNotificationBackend implements ServiceRpcs {
           if (!isCalendarDate(params.since)) throw fail("invalid_parameter", "22023", null, rpc);
           return Date.parse(person.createdAt) >= Date.parse(params.since);
         }
-        case "country": {
-          const wanted = (params.country ?? "").trim().toLowerCase();
-          if (wanted === "" || wanted === "other") return false;
-          return person.country !== null && person.country.trim().toLowerCase() === wanted;
-        }
+        case "country":
+          return countryMatches!(person.country);
         case "self_test":
           return person.id === args.p_actor;
       }
