@@ -223,6 +223,8 @@ export class FakeNotificationBackend implements ServiceRpcs {
   inbox: InboxEntry[] = [];
 
   private people = new Map<string, FakePerson>();
+  /** The owner's list of test accounts (the table behind the test_accounts audience): at most five, each a real person, gone when the person is. */
+  private testAccounts = new Set<string>();
   private admins = new Map<string, FakeAdmin>();
   private flags = new Map<string, boolean>();
   private counter = 0;
@@ -271,6 +273,16 @@ export class FakeNotificationBackend implements ServiceRpcs {
     };
     this.people.set(person.id, person);
     return person;
+  }
+  /** Owner-run SQL in real life; here so a test can stand the list up. Models the primary key, the foreign key to the person and the at-most-five trigger. */
+  addTestAccount(userId: string): void {
+    if (!this.people.has(userId)) throw new Error("foreign key violation: no such person");
+    if (this.testAccounts.has(userId)) throw new Error("duplicate key: already on the list");
+    if (this.testAccounts.size >= 5) throw new Error("the test accounts list holds at most 5");
+    this.testAccounts.add(userId);
+  }
+  testAccountIds(): string[] {
+    return [...this.testAccounts];
   }
   person(id: string): FakePerson | undefined {
     return this.people.get(id);
@@ -644,6 +656,7 @@ export class FakeNotificationBackend implements ServiceRpcs {
   /** Account deletion. Models the cascade only: every row that references the person goes with them. */
   deleteUser(userId: string): void {
     this.people.delete(userId);
+    this.testAccounts.delete(userId);
     this.devices = this.devices.filter((d) => d.user_id !== userId);
     this.deliveries = this.deliveries.filter((d) => d.user_id !== userId);
     this.recipients = this.recipients.filter((r) => r.user_id !== userId);
@@ -679,6 +692,8 @@ export class FakeNotificationBackend implements ServiceRpcs {
     // The parameters of a segment are checked whatever the audience is (the database checks them before it reads a single row): a window that is not 30, 60 or 90, or a date that does not parse, is 22023 even when nobody matches.
     if (args.p_key === "inactive_seekers" && params.days !== 30 && params.days !== 60 && params.days !== 90) throw fail("invalid_parameter", "22023", null, rpc);
     if (args.p_key === "signed_up_since" && !isCalendarDate(params.since)) throw fail("invalid_parameter", "22023", null, rpc);
+    // The test accounts audience takes no parameter at all (the database refuses one before it reads a row).
+    if (args.p_key === "test_accounts" && Object.keys(params).length > 0) throw fail("invalid_parameter", "22023", null, rpc);
     const now = this.now().getTime();
     const countryMatches = args.p_key === "country" ? countryPredicate(params as Record<string, unknown>, rpc) : null;
     const matches = [...this.people.values()].filter((person) => {
@@ -705,6 +720,8 @@ export class FakeNotificationBackend implements ServiceRpcs {
           return countryMatches!(person.country);
         case "self_test":
           return person.id === args.p_actor;
+        case "test_accounts":
+          return this.testAccounts.has(person.id);
       }
     });
     return matches.map((person) => person.id);

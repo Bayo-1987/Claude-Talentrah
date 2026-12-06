@@ -41,6 +41,7 @@ const SEGMENT_WORDS: Record<AdminSegmentKey, string> = {
   signed_up_since: "People who signed up since a date",
   country: "People in the countries chosen",
   self_test: "Only the person who wrote it (a test)",
+  test_accounts: "The test accounts on the owner's list",
 };
 
 /** The audience in words, and the full list of countries when there is one. */

@@ -108,6 +108,9 @@ export function validateCompose(input: ComposeInput): void {
     if (params.country !== undefined) throw invalid("choose the countries from the list");
     if (!Array.isArray(list) || list.length < 1) throw invalid("choose at least one country");
     if (list.length > MESSAGE_COUNTRY_ENTRIES.length || list.some((c) => !isMessageCountryEntry(c)) || new Set(list).size !== list.length) throw invalid("choose the countries from the list, each once");
+  } else if (input.segmentKey === "test_accounts") {
+    // The audience is the owner's list in the database and nothing the sender types: no parameter of any kind. The database refuses one too (22023) and its constraint says the same.
+    if (Object.keys(params).length > 0) throw invalid("the test accounts audience takes no parameters");
   } else if (params.countries !== undefined || params.country !== undefined) {
     throw invalid("countries only apply to the countries audience");
   }

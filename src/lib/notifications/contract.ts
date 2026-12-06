@@ -169,6 +169,7 @@ export const ADMIN_SEGMENT_KEYS = [
   "signed_up_since",
   "country",
   "self_test",
+  "test_accounts",
 ] as const;
 export type AdminSegmentKey = (typeof ADMIN_SEGMENT_KEYS)[number];
 

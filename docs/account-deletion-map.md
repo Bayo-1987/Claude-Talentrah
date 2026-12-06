@@ -101,6 +101,7 @@ handed over.
 | `user_template_unlocks.user_id` | auth.users | CASCADE | delete | the person's unlocked resume templates |
 | `admin_message_recipients.user_id` | profiles | CASCADE | delete | the person's rows as a recipient of an operator message (0265); the message and its audit trail stay |
 | `notification_deliveries.user_id` | profiles | CASCADE | delete | the person's notification claim ledger (0265) |
+| `admin_test_accounts.user_id` | profiles | CASCADE | delete | the owner's list of at most five test accounts for the test_accounts audience (0285); a listed person's row goes with them and frees the slot; never exported (EXCLUDED_TABLES) |
 | `push_subscriptions.user_id` | profiles | CASCADE | delete | the person's browser push devices (0265); their claims go with the person, or lose the device when only a device is removed |
 
 ## Deletion-lifecycle emails
