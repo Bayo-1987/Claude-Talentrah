@@ -47,7 +47,7 @@ describe("closed lists equal the prompt", () => {
   it("admin message kinds, segments, outcomes and resolutions", () => {
     expect([...ADMIN_MESSAGE_KINDS]).toEqual(["service_announcement", "promotion"]);
     expect([...ADMIN_SEGMENT_KEYS]).toEqual([
-      "everyone", "seekers", "employers", "verified_employers", "inactive_seekers", "signed_up_since", "country", "self_test",
+      "everyone", "seekers", "employers", "verified_employers", "inactive_seekers", "signed_up_since", "country", "self_test", "test_accounts",
     ]);
     expect([...ADMIN_RECIPIENT_OUTCOMES].sort()).toEqual(
       ["failed", "sent", "skipped_cap", "skipped_deleted", "skipped_inactive", "skipped_opted_out", "skipped_quiet_hours"],
