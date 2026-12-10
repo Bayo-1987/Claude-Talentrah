@@ -63,7 +63,6 @@ vi.mock("@/lib/employer/membership", () => ({
   requireEmployer: async () => ({ userId: "user-1", userEmail: "owner@example.test", emailConfirmed: true, organization: { id: "org-1" }, role: "owner" }),
 }));
 vi.mock("@/lib/paystack/client", () => ({
-  NGN_CHANNELS: ["card"],
   initializeTransaction: async () => {
     world.paystackCalls += 1;
     return { authorization_url: "https://paystack.example/checkout" };

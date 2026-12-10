@@ -43,7 +43,7 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
-vi.mock("@/lib/paystack/client", () => ({ initializeTransaction: vi.fn(), NGN_CHANNELS: [] }));
+vi.mock("@/lib/paystack/client", () => ({ initializeTransaction: vi.fn() }));
 
 const { postAvailabilitySlotAction } = await import("@/lib/mentorship/actions");
 

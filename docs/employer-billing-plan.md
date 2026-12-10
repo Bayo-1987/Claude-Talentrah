@@ -183,9 +183,9 @@ So the model treats the rail as data even though v1 wires one:
   discriminated union, so adding Flutterwave or a mobile-money provider is a new
   branch and a compile error at every site that must handle it, not a silent
   fallthrough.
-* **What v1 actually ships:** Paystack NGN only, including its bank/USSD/transfer
-  channels, which is what `NGN_CHANNELS` already documents as this market's
-  low-friction rails. That satisfies "mobile-money-native" in the sense §6.9
+* **What v1 actually ships:** Paystack NGN only, with the payment channels left to
+  the Paystack dashboard (checkout sends no `channels` list), which for this market
+  includes the bank/USSD/transfer rails. That satisfies "mobile-money-native" in the sense §6.9
   means for Nigeria. It does **not** satisfy diaspora, and the doc should not
   pretend otherwise — that stays blocked on §10's legal review.
 

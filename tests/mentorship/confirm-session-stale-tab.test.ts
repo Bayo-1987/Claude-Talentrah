@@ -34,7 +34,7 @@ vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
-vi.mock("@/lib/paystack/client", () => ({ initializeTransaction: vi.fn(), NGN_CHANNELS: [] }));
+vi.mock("@/lib/paystack/client", () => ({ initializeTransaction: vi.fn() }));
 vi.mock("@/lib/analytics/posthog", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/analytics/posthog")>()), captureEvent: vi.fn() }));
 
 const { confirmMentorSessionAction } = await import("@/lib/mentorship/actions");

@@ -20,7 +20,7 @@ const initializeTransaction = vi.hoisted(() => vi.fn());
 const verifyTransaction = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/paystack/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/paystack/client")>("@/lib/paystack/client");
-  return { ...actual, initializeTransaction, verifyTransaction, NGN_CHANNELS: actual.NGN_CHANNELS };
+  return { ...actual, initializeTransaction, verifyTransaction };
 });
 const alertMail = vi.hoisted(() => ({ sent: [] as Array<{ subject: string; text: string }> }));
 vi.mock("@/lib/admin/alert-email", () => ({ sendAdminAlert: async (m: { subject: string; text: string }) => { alertMail.sent.push(m); return { sent: true as const }; } }));

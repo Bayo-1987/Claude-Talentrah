@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
-import { initializeTransaction, NGN_CHANNELS } from "@/lib/paystack/client";
+import { initializeTransaction } from "@/lib/paystack/client";
 import { requireEmployer } from "@/lib/employer/membership";
 import type { EmployerActionState } from "@/lib/employer/actions";
 
@@ -105,7 +105,6 @@ export async function topUpWalletAction(
         organizationId: context.organization.id,
         userId: context.userId,
       },
-      channels: NGN_CHANNELS,
     });
     authorizationUrl = init.authorization_url;
   } catch {

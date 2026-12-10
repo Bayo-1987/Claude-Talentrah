@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireEmployer } from "@/lib/employer/membership";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
-import { initializeTransaction, NGN_CHANNELS } from "@/lib/paystack/client";
+import { initializeTransaction } from "@/lib/paystack/client";
 import { isSubscriptionOpen, buildingTheDirectoryMessage } from "./preview";
 
 /** Same roles/reasoning as topUpWalletAction — spending the org's money. */
@@ -134,7 +134,6 @@ export async function purchaseTalentDirectorySubscriptionAction(planId: string) 
         productId: subscription!.id,
         organizationId: context.organization.id,
       },
-      channels: NGN_CHANNELS,
     });
     authorizationUrl = init.authorization_url;
   } catch {
