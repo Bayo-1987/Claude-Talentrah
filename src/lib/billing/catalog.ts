@@ -245,6 +245,14 @@ export interface CreditPackDefinition {
  * not listed here, since every writer of this list only ever touches the
  * rows it names.
  *
+ * PRICING-REPRICE-1 (0286, 2026-12): Starter is now 12 credits for ₦1,499 and
+ * Plus 50 credits for ₦4,999. The OLD Starter (20 credits, ₦2,500) and OLD Plus
+ * (50 credits, ₦5,000) were not edited: they were renamed "Starter (previous)"
+ * and "Plus (previous)" and hidden, with the same id, credits and price, so a
+ * checkout opened on them before the change still pays out what it charged.
+ * That is why the two new packs are NEW ROWS, and why the renamed names are
+ * listed in RETIRED_CREDIT_PACKS below.
+ *
  * send-417 (2026-09-19, migration 0183): Plus corrected 45 -> 50. 45 was
  * `talentDirectoryVerification + tailoringRun` (25 + 20) — a relationship
  * that happened to produce a plausible-looking number but was never what
@@ -258,16 +266,19 @@ export interface CreditPackDefinition {
  * nothing to backfill.
  */
 export const CREDIT_PACKS: readonly CreditPackDefinition[] = [
-  { name: "Starter", credits: 20, price_ngn: 2500 },
-  { name: "Plus", credits: 50, price_ngn: 5000 },
+  { name: "Starter", credits: 12, price_ngn: 1499 },
+  { name: "Plus", credits: 50, price_ngn: 4999 },
 ];
 
-/** Deactivated by 0089, never deleted (payment_transactions still references them). */
-export const RETIRED_CREDIT_PACKS: readonly string[] = ["Popular", "Power"];
+/**
+ * Deactivated, never deleted (payment_transactions still references them). Popular and Power by 0089; the two packs Starter and Plus used to be, by 0286 (renamed, same id, credits and price). scripts/seed-
+ * catalog.ts deactivates every name here on every run, so a re-seed cannot bring one back on sale.
+ */
+export const RETIRED_CREDIT_PACKS: readonly string[] = ["Popular", "Power", "Starter (previous)", "Plus (previous)"];
 
 /**
- * What each active pack's own marketing copy (billing/page.tsx's
- * PACK_DESCRIPTIONS) says it buys, expressed as real CREDIT_COSTS actions
+ * What each active pack's own marketing copy (PACK_DESCRIPTION in
+ * src/components/billing/balance-panel.tsx) says it buys, expressed as real CREDIT_COSTS actions
  * rather than a bare number — the same "denominate in the action, not a
  * literal" discipline src/lib/referrals/rewards.ts already uses for the
  * referral rewards, and for the same reason: a future CREDIT_COSTS
@@ -282,7 +293,8 @@ export const RETIRED_CREDIT_PACKS: readonly string[] = ["Popular", "Power"];
  * message instead of silently skipping the new pack.
  */
 export const CREDIT_PACK_BUNDLE_CREDITS: Readonly<Record<string, number>> = {
-  Starter: CREDIT_COSTS.tailoringRun, // "1 resume tailoring"
+  // "12 credits, enough for a cover letter": a cover letter, plus the 2 credits left over, which is one bullet rewrite.
+  Starter: CREDIT_COSTS.coverLetterRun + CREDIT_COSTS.bulletRewrite,
   Plus: 2 * CREDIT_COSTS.tailoringRun + CREDIT_COSTS.coverLetterRun, // "2 tailorings + a cover letter"
 };
 
@@ -296,12 +308,26 @@ export interface PassDefinition {
  * Founder-decided repricing, 2026-09-17 (see 0169_pass_price_increase.sql) —
  * repositions Passes as a premium/heavy-usage product rather than a
  * mainstream cheaper-than-credits alternative.
+ *
+ * PRICING-REPRICE-1 (0286, 2026-12): each price drops by one naira-step to a
+ * "-1" price (6,500 -> 5,999, 13,500 -> 12,999, 30,000 -> 29,999). Updated in
+ * place by name, so ids and durations are unchanged.
  */
 export const PASSES: readonly PassDefinition[] = [
-  { name: "7-Day Sprint Pass", duration_days: 7, price_ngn: 6500 },
-  { name: "30-Day Pass", duration_days: 30, price_ngn: 13500 },
-  { name: "90-Day Pass", duration_days: 90, price_ngn: 30000 },
+  { name: "7-Day Sprint Pass", duration_days: 7, price_ngn: 5999 },
+  { name: "30-Day Pass", duration_days: 30, price_ngn: 12999 },
+  { name: "90-Day Pass", duration_days: 90, price_ngn: 29999 },
 ];
+
+/**
+ * The Talent Directory subscription plan. Until PRICING-REPRICE-1 its price lived ONLY in migration 0135's INSERT, so nothing in the code could say what it was; this is the typed copy, and
+ * tests/billing/pricing-reprice-1.test.ts pins it against the live row. Whole naira (Paystack gets kobo at the boundary). 0286 moved it 200,000 -> 199,999 in place; the duration did not change.
+ */
+export const TALENT_DIRECTORY_PLAN: Readonly<{ name: string; duration_days: number; price_ngn: number }> = {
+  name: "Local Sourcing — Monthly",
+  duration_days: 30,
+  price_ngn: 199999,
+};
 
 /**
  * send-345 Part B — "Let Farah screen this for you," a paid, per-question,

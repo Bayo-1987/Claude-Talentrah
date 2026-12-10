@@ -61,13 +61,13 @@ vi.mock("@/lib/supabase/server", () => ({
 import BillingPage from "@/app/(app)/billing/page";
 
 const packs = [
-  { id: "pk1", name: "Starter", credits: 20, price_ngn: 2500 },
-  { id: "pk2", name: "Plus", credits: 50, price_ngn: 5000 },
+  { id: "pk1", name: "Starter", credits: 12, price_ngn: 1499 },
+  { id: "pk2", name: "Plus", credits: 50, price_ngn: 4999 },
 ];
 const passes = [
-  { id: "ps7", name: "7-Day Sprint Pass", duration_days: 7, price_ngn: 6500 },
-  { id: "ps30", name: "30-Day Pass", duration_days: 30, price_ngn: 13500 },
-  { id: "ps90", name: "90-Day Pass", duration_days: 90, price_ngn: 30000 },
+  { id: "ps7", name: "7-Day Sprint Pass", duration_days: 7, price_ngn: 5999 },
+  { id: "ps30", name: "30-Day Pass", duration_days: 30, price_ngn: 12999 },
+  { id: "ps90", name: "90-Day Pass", duration_days: 90, price_ngn: 29999 },
 ];
 const iso = (offset: number) => new Date(NOW + offset).toISOString();
 const livePass = (over: Record<string, unknown> = {}) => ({
@@ -108,7 +108,7 @@ describe("state 1: no pass, some credits", () => {
     const t = text(await render());
     expect(t).toContain("Your balance");
     expect(t).toContain("None active");
-    expect(t).toContain("A pass covers tailoring, cover letters, bullet rewrites, Auto-Apply, scholarship checks and SOP drafts at zero credit cost. From ₦6,500 for 7 days.");
+    expect(t).toContain("A pass covers tailoring, cover letters, bullet rewrites, Auto-Apply, scholarship checks and SOP drafts at zero credit cost. From ₦5,999 for 7 days.");
     expect(await render()).toMatch(/href="#passes"[^>]*>See passes</);
   });
 
@@ -126,8 +126,8 @@ describe("state 1: no pass, some credits", () => {
   it("has a Passes section with the three passes, the per-day figure and one coverage paragraph", async () => {
     const t = text(await render());
     for (const [name, headline, day] of [
-      ["7-Day Sprint Pass", "Unlimited for 7 days", "about ₦929 a day"],
-      ["30-Day Pass", "Unlimited for 30 days", "about ₦450 a day"],
+      ["7-Day Sprint Pass", "Unlimited for 7 days", "about ₦857 a day"],
+      ["30-Day Pass", "Unlimited for 30 days", "about ₦433 a day"],
       ["90-Day Pass", "Unlimited for 90 days", "about ₦333 a day"],
     ]) {
       expect(t).toContain(name);
@@ -418,7 +418,7 @@ describe("the page keeps what the old one did", () => {
 
   it("the big credit-pack price keeps its test id, as one ₦ text node", async () => {
     const html = await render();
-    expect(html).toMatch(/data-testid="credit-pack-price"[^>]*>₦2,500</);
+    expect(html).toMatch(/data-testid="credit-pack-price"[^>]*>₦1,499</);
   });
 });
 
