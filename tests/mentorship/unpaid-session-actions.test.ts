@@ -15,7 +15,7 @@ import { admin, createTestUser, deleteTestUsers, sessionFor, type DB } from "../
 const initializeTransaction = vi.fn();
 vi.mock("@/lib/paystack/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/paystack/client")>("@/lib/paystack/client");
-  return { ...actual, initializeTransaction, NGN_CHANNELS: actual.NGN_CHANNELS };
+  return { ...actual, initializeTransaction };
 });
 const testClientRef = vi.hoisted(() => ({ current: null as DB | null }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => testClientRef.current }));

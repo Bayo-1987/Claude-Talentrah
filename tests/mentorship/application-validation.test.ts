@@ -36,7 +36,7 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 vi.mock("@/lib/mentorship/name-validation", () => ({ warnIfNameLooksLikeOwnOrg: async () => world.nameWarning }));
 vi.mock("@/lib/supabase/service-role", () => ({ createServiceRoleClient: () => ({}) }));
-vi.mock("@/lib/paystack/client", () => ({ initializeTransaction: async () => ({}), NGN_CHANNELS: [] }));
+vi.mock("@/lib/paystack/client", () => ({ initializeTransaction: async () => ({}) }));
 vi.mock("@/lib/mentorship/meeting-link", () => ({ generateMeetingLink: () => "" }));
 vi.mock("@/lib/mentorship/notifications", () => ({ notifySessionConfirmed: async () => {} }));
 vi.mock("@/lib/analytics/posthog", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/analytics/posthog")>()), captureEvent: () => {} }));

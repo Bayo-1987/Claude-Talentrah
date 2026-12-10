@@ -6,7 +6,7 @@ import { headers } from "next/headers";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
-import { initializeTransaction, NGN_CHANNELS } from "@/lib/paystack/client";
+import { initializeTransaction } from "@/lib/paystack/client";
 import { cancelPassAutoRenewal } from "@/lib/billing/renewals";
 import { BILLING_CURRENCY } from "@/lib/billing/region";
 
@@ -57,10 +57,6 @@ export async function initiatePurchaseAction(
       reference,
       callbackUrl: `${origin}/billing/callback`,
       metadata: { productType, productId, userId: user.id },
-      // Real, selectable rails for an NGN checkout — see NGN_CHANNELS for
-      // why "mobile_money" isn't in this list despite being the product
-      // concept this app calls mobile money.
-      channels: NGN_CHANNELS,
     });
     authorizationUrl = init.authorization_url;
   } catch {

@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { requireUser } from "@/lib/auth/require-user";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
-import { initializeTransaction, NGN_CHANNELS } from "@/lib/paystack/client";
+import { initializeTransaction } from "@/lib/paystack/client";
 import { fulfillPayment } from "@/lib/billing/fulfill";
 import { callbackOutcome } from "@/lib/billing/callback-outcome";
 import { findOpenSessionPayment } from "@/lib/mentorship/open-payment";
@@ -331,7 +331,6 @@ async function startMentorSessionCheckout(args: {
       reference,
       callbackUrl: `${origin}/mentorship/book/callback`,
       metadata: { productType: "mentor_session", productId: sessionId, userId: user.id },
-      channels: NGN_CHANNELS,
     });
     authorizationUrl = init.authorization_url;
   } catch {

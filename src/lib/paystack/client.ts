@@ -155,19 +155,6 @@ async function paystackFetchRaw(
   return { data, httpStatus: res.status };
 }
 
-/**
- * Channels actually valid for an NGN transaction on Paystack. Paystack's
- * `mobile_money` channel string is real, but per their own docs it's gated
- * to Ghana (GHS), Kenya (KES), and Côte d'Ivoire (XOF) accounts — passing it
- * on an NGN initialize call is a silent no-op, not an error. For Nigeria,
- * "bank" (Pay with Bank), "bank_transfer", and "ussd" are the actual
- * low-friction, no-card-required rails users reach for — that's what this
- * app buckets into its own `mobile_money` product concept (§6.9) even
- * though none of them are literally Paystack's `mobile_money` channel.
- * Verified against https://paystack.com/docs/payments/payment-channels/.
- */
-export const NGN_CHANNELS = ["card", "bank", "bank_transfer", "ussd"] as const;
-
 interface InitializeParams {
   email: string;
   amountNgn: number;
@@ -175,6 +162,11 @@ interface InitializeParams {
   callbackUrl: string;
   metadata?: Record<string, unknown>;
   plan?: string;
+  /**
+   * Left out by every checkout in this app, on purpose (PAYSTACK-CHANNELS-1): with no `channels` in the request, Paystack offers the channels switched
+   * on in the account's own dashboard. A list sent here OVERRIDES that setting, so passing one takes the decision away from the dashboard for that checkout.
+   * Kept as an optional parameter so a future caller can still ask for a specific list.
+   */
   channels?: readonly string[];
 }
 
