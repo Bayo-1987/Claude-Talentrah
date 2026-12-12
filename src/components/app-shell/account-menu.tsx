@@ -40,6 +40,11 @@ export interface AccountMenuProps {
   switchSide?: { to: Side; label: string };
   /** Seeker header only: adds "Refer a Friend" to the menu, linking here. Absent (the employer header): no item. */
   referHref?: string;
+  /**
+   * Where the "Upgrade" item goes. It defaults to the billing page, and neither header passes it: the menu only ever renders for a signed-in person (the signed-out masthead has no account
+   * menu), and every signed-in person, seeker or employer, gets the item once, directly above Sign out. Passing it is for a caller that must point somewhere else.
+   */
+  upgradeHref?: string;
 }
 
 const SEEKER_AVATAR = "flex h-[34px] w-[34px] items-center justify-center rounded-full bg-ink font-display text-[12px] font-bold text-paper";
@@ -49,7 +54,7 @@ const SIZES = {
   large: { button: "h-11 w-11", item: "min-h-11" },
 } as const;
 
-export function AccountMenu({ initials, email, displayName, settingsHref = "/settings", size = "default", avatarClassName = SEEKER_AVATAR, avatarTitle, switchSide, referHref }: AccountMenuProps) {
+export function AccountMenu({ initials, email, displayName, settingsHref = "/settings", size = "default", avatarClassName = SEEKER_AVATAR, avatarTitle, switchSide, referHref, upgradeHref = "/billing" }: AccountMenuProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -110,6 +115,7 @@ export function AccountMenu({ initials, email, displayName, settingsHref = "/set
             onNavigate={() => setOpen(false)}
             referHref={referHref}
             switchSide={switchSide}
+            upgradeHref={upgradeHref}
           />
         </div>
       )}
@@ -119,7 +125,7 @@ export function AccountMenu({ initials, email, displayName, settingsHref = "/set
 
 /**
  * What is inside the open menu, as its own component so it can be rendered (and tested) without clicking anything open. The panel box, focus handling and open state stay in AccountMenu.
- * Order: identity, Settings, Refer a Friend (seekers only), the side switch (people with both sides only), then Sign out, which stays wrapped in PushCleanupForm exactly as U7 made it.
+ * Order: identity, Settings, Refer a Friend (seekers only), the side switch (people with both sides only), Upgrade, then Sign out, which stays wrapped in PushCleanupForm exactly as U7 made it.
  */
 export function AccountMenuItems({
   email,
@@ -129,6 +135,7 @@ export function AccountMenuItems({
   onNavigate,
   referHref,
   switchSide,
+  upgradeHref,
 }: {
   email: string;
   displayName: string;
@@ -137,6 +144,8 @@ export function AccountMenuItems({
   onNavigate: () => void;
   referHref?: string;
   switchSide?: { to: Side; label: string };
+  /** Present: an "Upgrade" link to it, directly above Sign out. Absent: no item (the item list on its own shows none; AccountMenu supplies the default). */
+  upgradeHref?: string;
 }) {
   return (
     <>
@@ -178,6 +187,13 @@ export function AccountMenuItems({
           {switchSide.label}
         </button>
       </form>
+    )}
+
+    {/* A plain link, never a form, in the same row as Settings (so the same 40px / 44px hit target), and outside both forms so their counts do not move. */}
+    {upgradeHref && (
+      <Link href={upgradeHref} role="menuitem" onClick={onNavigate} className={`flex ${itemClass} items-center px-4 text-[13px] font-semibold text-ink no-underline hover:text-rust`}>
+        Upgrade
+      </Link>
     )}
 
     <div className="border-t border-line" />

@@ -22,6 +22,8 @@ async function mount(page: Page, kind: "seeker" | "employer", props: Record<stri
   await page.setContent(html);
   await page.evaluate(([k, p]) => window.__mount(k as "seeker" | "employer", p as Record<string, unknown>), [kind, props] as const);
 }
+// UPGRADE-MENU-1: every signed-in menu, seeker or employer, carries "Upgrade" (to /billing) directly above Sign out.
+const UPGRADE = ["Upgrade"];
 const trigger = (page: Page) => page.getByRole("button", { name: "Account menu" });
 const menu = (page: Page) => page.getByRole("menu");
 const signOuts = (page: Page) => page.evaluate(() => window.__signOuts);
@@ -51,8 +53,9 @@ for (const kind of ["seeker", "employer"] as const) {
       await mount(page, kind, props);
       await trigger(page).click();
       const text = (await menu(page).innerText()).split("\n").map((l) => l.trim()).filter(Boolean);
-      expect(text).toEqual([props.displayName, props.email, "Settings", ...REFER, "Sign out"]);
-      await expect(menu(page).getByRole("menuitem")).toHaveText(["Settings", ...REFER, "Sign out"]);
+      expect(text).toEqual([props.displayName, props.email, "Settings", ...REFER, ...UPGRADE, "Sign out"]);
+      await expect(menu(page).getByRole("menuitem")).toHaveText(["Settings", ...REFER, ...UPGRADE, "Sign out"]);
+      await expect(menu(page).getByRole("menuitem", { name: "Upgrade" })).toHaveAttribute("href", "/billing");
       if (kind === "seeker") await expect(menu(page).getByRole("menuitem", { name: "Refer a Friend" })).toHaveAttribute("href", "/refer");
       else await expect(page.getByText("Refer a Friend")).toHaveCount(0);
       await expect(menu(page).getByRole("menuitem", { name: "Settings" })).toHaveAttribute("href", "/settings");
@@ -83,12 +86,12 @@ for (const kind of ["seeker", "employer"] as const) {
       await mount(page, kind, props);
       await trigger(page).click();
       await expect(menu(page).getByRole("menuitem", { name: "Settings" })).toBeFocused();
-      for (const name of [...REFER, "Sign out"]) {
+      for (const name of [...REFER, ...UPGRADE, "Sign out"]) {
         await page.keyboard.press("Tab");
         await expect(menu(page).getByRole("menuitem", { name })).toBeFocused();
       }
-      // Back from Sign out: Refer a Friend (seekers), then Settings. The forward list is [Settings, ...REFER, Sign out], so this is its reverse minus Sign out.
-      for (const name of ["Settings", ...REFER].reverse()) {
+      // Back from Sign out: Upgrade, Refer a Friend (seekers), then Settings. The forward list is [Settings, ...REFER, Upgrade, Sign out], so this is its reverse minus Sign out.
+      for (const name of ["Settings", ...REFER, ...UPGRADE].reverse()) {
         await page.keyboard.press("Shift+Tab");
         await expect(menu(page).getByRole("menuitem", { name })).toBeFocused();
       }
@@ -119,12 +122,12 @@ for (const kind of ["seeker", "employer"] as const) {
     test("with no name the menu shows the email alone; with neither there is no empty identity row", async ({ page }) => {
       await mount(page, kind, { ...props, displayName: "" });
       await trigger(page).click();
-      expect((await menu(page).innerText()).split("\n").map((l) => l.trim()).filter(Boolean)).toEqual([props.email, "Settings", ...REFER, "Sign out"]);
+      expect((await menu(page).innerText()).split("\n").map((l) => l.trim()).filter(Boolean)).toEqual([props.email, "Settings", ...REFER, ...UPGRADE, "Sign out"]);
 
       if (kind === "employer") {
         await mount(page, kind, { ...props, displayName: "", email: "" });
         await trigger(page).click();
-        expect((await menu(page).innerText()).split("\n").map((l) => l.trim()).filter(Boolean)).toEqual(["Settings", "Sign out"]);
+        expect((await menu(page).innerText()).split("\n").map((l) => l.trim()).filter(Boolean)).toEqual(["Settings", ...UPGRADE, "Sign out"]);
         const empty = await menu(page).evaluate((m) => [...m.children].filter((c) => !c.textContent?.trim() && c.children.length === 0 && c.getBoundingClientRect().height > 1).length);
         expect(empty, "an empty padded row in the menu").toBe(0);
       }
@@ -233,19 +236,19 @@ for (const kind of ["seeker", "employer"] as const) {
     test("is absent when the account cannot switch", async ({ page }) => {
       await mount(page, kind, without);
       await trigger(page).click();
-      await expect(menu(page).getByRole("menuitem")).toHaveText(["Settings", ...REFER, "Sign out"]);
+      await expect(menu(page).getByRole("menuitem")).toHaveText(["Settings", ...REFER, ...UPGRADE, "Sign out"]);
       await expect(page.getByText(/Switch to/)).toHaveCount(0);
     });
 
-    test(`is present as "${label}", between Settings and Sign out`, async ({ page }) => {
+    test(`is present as "${label}", between Settings and Upgrade`, async ({ page }) => {
       await mount(page, kind, withSwitch);
       await trigger(page).click();
-      await expect(menu(page).getByRole("menuitem")).toHaveText(["Settings", ...REFER, label, "Sign out"]);
+      await expect(menu(page).getByRole("menuitem")).toHaveText(["Settings", ...REFER, label, ...UPGRADE, "Sign out"]);
       const text = (await menu(page).innerText()).split("\n").map((l) => l.trim()).filter(Boolean);
-      expect(text).toEqual([withSwitch.displayName, withSwitch.email, "Settings", ...REFER, label, "Sign out"]);
+      expect(text).toEqual([withSwitch.displayName, withSwitch.email, "Settings", ...REFER, label, ...UPGRADE, "Sign out"]);
     });
 
-    test("Tab goes Settings, then (seekers) Refer a Friend, then the switch, then Sign out, and Shift+Tab goes back", async ({ page }) => {
+    test("Tab goes Settings, then (seekers) Refer a Friend, then the switch, then Upgrade, then Sign out, and Shift+Tab goes back", async ({ page }) => {
       await mount(page, kind, withSwitch);
       await trigger(page).click();
       await expect(menu(page).getByRole("menuitem", { name: "Settings" })).toBeFocused();
@@ -256,7 +259,11 @@ for (const kind of ["seeker", "employer"] as const) {
       await page.keyboard.press("Tab");
       await expect(menu(page).getByRole("menuitem", { name: label })).toBeFocused();
       await page.keyboard.press("Tab");
+      await expect(menu(page).getByRole("menuitem", { name: "Upgrade" })).toBeFocused();
+      await page.keyboard.press("Tab");
       await expect(menu(page).getByRole("menuitem", { name: "Sign out" })).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(menu(page).getByRole("menuitem", { name: "Upgrade" })).toBeFocused();
       await page.keyboard.press("Shift+Tab");
       await expect(menu(page).getByRole("menuitem", { name: label })).toBeFocused();
     });
