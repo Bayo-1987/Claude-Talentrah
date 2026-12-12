@@ -15,7 +15,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { haveLocalDb, runSql } from "../support/local-psql";
+import { haveLocalDb, runSql, type SqlResult } from "../support/local-psql";
+import { isLockConflict, retryOnLockConflict } from "../support/psql-lock-retry";
 
 const ROOT = join(__dirname, "../..");
 const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
@@ -57,6 +58,28 @@ const OWNED = "(verification_marks|verification_mark_is_live|resume_content_hash
 // a function by name, or anything about the table: NOT a column that happens to be called resume_content_hash (tailoring_result_cache has one)
 const TRACE = "^(FUNCTIONS[|](verification_mark_is_live|resume_content_hash|award_verification_mark|employer_visible_marks|applicant_visible_marks)[(]|[A-Z]+[|]verification_marks[.|])";
 const body = (sql: string) => sql.split("\n").filter((l) => !/^\s*(begin|commit);\s*$/i.test(l)).join("\n");
+/**
+ * The script is ONE transaction that always rolls back, and it takes ACCESS EXCLUSIVE locks on verification_marks and then on profiles, so another file whose transaction holds a profiles lock and then asks for
+ * verification_marks (a verified resolve_talent_verification, or the cascade of a deleted user) can make Postgres abort THIS one with 40P01 (deadlock detected). Nothing was changed by an aborted attempt, so a
+ * lock conflict (40P01, or 55P03 for the lock timeout below) is retried through the same helper the 0224/0225 and 0232 round trips use: at most 3 attempts, each retry logged.
+ * runSql returns a SQL error instead of throwing it, and the helper retries only what throws, so a lock conflict is the one result turned into a throw. Anything else (a script error, a failed assertion
+ * inside it, no database) is returned or thrown exactly as before, and after the last attempt the last result comes back unchanged for the tests below to read (ok, stdout, stderr).
+ */
+function runScriptRetryingLockConflicts(sql: string): SqlResult {
+  let result!: SqlResult;
+  try {
+    retryOnLockConflict(() => {
+      result = runSql(sql);
+      if (!result.ok && isLockConflict(new Error(result.stderr))) {
+        throw new Error(result.stderr);
+      }
+    });
+  } catch (err) {
+    if (!isLockConflict(err)) throw err;
+  }
+  return result;
+}
+
 const diff = (x: string, y: string) => `select count(*) from (select line from snap where label='${x}' except select line from snap where label='${y}') d`;
 const owned = (x: string, y: string) => `select count(*) from (select line from snap where label='${x}' except select line from snap where label='${y}') d where d.line !~ '${OWNED}'`;
 
@@ -86,7 +109,7 @@ describe.skipIf(!haveLocalDb())("the rollback, proved on the catalog (one transa
   let res: Record<string, string> = {};
   // run in beforeAll, not while the file is collected: collecting must not need a database (skipIf still runs the describe callback)
   beforeAll(() => {
-    out = runSql(script);
+    out = runScriptRetryingLockConflicts(script);
     res = Object.fromEntries(out.stdout.split("\n").filter((l) => l.startsWith("R|")).map((l) => l.split("|").slice(1) as [string, string]));
   });
 
