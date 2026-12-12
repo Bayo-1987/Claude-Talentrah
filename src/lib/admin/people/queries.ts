@@ -7,12 +7,13 @@ import {
   pageRange,
   toExclusiveBound,
   toSignupRow,
+  withRole,
+  type SignupListRow,
   type SignupListSpec,
-  type SignupRow,
 } from "./signups";
 
 export interface SignupPage {
-  rows: SignupRow[];
+  rows: SignupListRow[];
   /** Total matching the filters, not the whole table. */
   total: number;
   page: number;
@@ -45,29 +46,44 @@ export function signupsScope(
  * `count: "exact"` is what makes a page count possible, and it is the one place
  * this page pays for knowing how many people exist. It is scoped by the same
  * filters as the rows, so it counts the result set rather than the platform.
+ *
+ * THE ROLE FILTER (ADMIN-SIGNUPS-ROLE-1) is part of that same query, before the range and the count, for the same reason the QA exclusion is: a filter applied to a fetched page would leave the total, the page
+ * count and every page wrong. An employer is a person with at least one organization_members row, so Employers is an INNER embed (each person once, however many organisations they belong to, as
+ * countSignupEmployers does); a seeker is a person with none, so Seekers is a LEFT embed that must come back empty (PostgREST `organization_members!left(user_id)` with `organization_members=is.null`, proved
+ * against the real database in tests/admin/people-signups-role.test.ts). The embed rides along in the select but the profile columns requested are still exactly SIGNUP_COLUMNS, and `toSignupRow` ignores the
+ * embed, so no new profiles column is read and no new field reaches a row from it.
  */
 export async function listSignups(spec: SignupListSpec): Promise<SignupPage> {
   const supabase = createServiceRoleClient();
   const { from, to } = pageRange(spec.page);
 
+  const columns =
+    spec.role === "employers"
+      ? `${SIGNUP_COLUMNS}, organization_members!inner(user_id)`
+      : spec.role === "seekers"
+        ? `${SIGNUP_COLUMNS}, organization_members!left(user_id)`
+        : SIGNUP_COLUMNS;
+
   // QA and owner test accounts are left out IN THE QUERY, before the range and the count, so the total, the page count and every page are of real accounts only (see exclude-qa.ts).
-  let query = signupsScope(supabase, SIGNUP_COLUMNS, { count: "exact" })
+  let query = signupsScope(supabase, columns, { count: "exact" })
     .order("created_at", { ascending: false })
     .range(from, to);
 
   if (spec.email) query = query.ilike("email", `%${spec.email}%`);
   if (spec.from) query = query.gte("created_at", fromInclusiveBound(spec.from));
   if (spec.to) query = query.lt("created_at", toExclusiveBound(spec.to));
+  if (spec.role === "seekers") query = query.is("organization_members", null);
 
   const { data, error, count } = await query;
   if (error) throw error;
 
   const rows = (data ?? []) as unknown as Record<string, unknown>[];
-  const referrerEmails = await resolveReferrerEmails(rows);
+  // Two small reads about the people on THIS page, in the order they have always been issued (referrers first). Neither can become a second way to enumerate: both take ids already on screen.
+  const [referrerEmails, employerIds] = await Promise.all([resolveReferrerEmails(rows), employerIdsAmong(rows)]);
 
   const total = count ?? 0;
   return {
-    rows: rows.map((r) => toSignupRow(r, referrerEmails)),
+    rows: rows.map((r) => withRole(toSignupRow(r, referrerEmails), employerIds)),
     total,
     page: spec.page,
     pageCount: Math.max(1, Math.ceil(total / (to - from + 1))),
@@ -103,6 +119,27 @@ async function resolveReferrerEmails(
   }
 
   return new Map((data ?? []).map((r) => [r.id as string, r.email as string]));
+}
+
+/**
+ * Which of the people on THIS page hold at least one membership, in one read.
+ *
+ * This is the label's whole source: the Role column says Employer for an id in this set and Seeker for one that is not, whichever filter is on, so the label and the filter are two independent answers that the
+ * tests require to agree. `user_id` only, `.in()` on the page's ids (at most one page, 50), no condition on the membership's own role: an owner and an admin of an organisation are both Employers, as in the segment
+ * rule of migration 0285. A person in two organisations appears twice in the result and once in the set.
+ *
+ * UNLIKE the referrer lookup, a failure here is NOT swallowed. A missing referrer email degrades to the id, which is still true; a missing membership read would degrade to calling every employer on the page a
+ * Seeker, which is false. The page fails instead, which is what an admin page that cannot tell the truth should do.
+ */
+async function employerIdsAmong(rows: readonly Record<string, unknown>[]): Promise<Set<string>> {
+  const ids = [...new Set(rows.map((r) => r.id).filter((v): v is string => typeof v === "string" && v.length > 0))];
+  if (ids.length === 0) return new Set();
+
+  const supabase = createServiceRoleClient();
+  const { data, error } = await supabase.from("organization_members").select("user_id").in("user_id", ids);
+  if (error) throw error;
+
+  return new Set((data ?? []).map((m) => m.user_id as string));
 }
 
 /**
