@@ -167,15 +167,19 @@ async function chargeOne(
     }
 
     if (settled?.status === "success") {
-      const expectedKobo = Math.round(plan.price_ngn * 100);
+      // Checked against what THAT charge was made at (the pending row the run that timed out wrote), not the plan's price today: a price change in between must not turn a charge the
+      // organisation really paid into a mismatch. With no readable row it is the plan's price today, as it always was.
+      const recorded = await recordedChargeAmountNgn(supabase, row.id, row.pending_renewal_reference);
+      const expectedNgn = recorded ?? plan.price_ngn;
+      const expectedKobo = Math.round(expectedNgn * 100);
       if (settled.amount === expectedKobo && settled.currency === "NGN") {
-        await extendSubscription(supabase, row, plan, row.pending_renewal_reference, settled.channel);
+        await extendSubscription(supabase, row, plan, row.pending_renewal_reference, settled.channel, expectedNgn);
         summary.renewed++;
         return;
       }
       console.error(
         `[talent-directory-renewal] MISMATCH checking pending renewal ${row.pending_renewal_reference} for ` +
-          `subscription ${row.id}: expected ${expectedKobo} kobo NGN, Paystack confirmed ${settled.amount} ` +
+          `subscription ${row.id}: expected ${expectedKobo} kobo NGN (${recorded === null ? "the plan's price today; no recorded amount" : "the amount recorded for that charge"}), Paystack confirmed ${settled.amount} ` +
           `${settled.currency}. NOT extending, NOT retrying — needs manual reconciliation.`,
       );
       await supabase.from("payment_transactions").update({ status: "failed" }).eq("paystack_reference", row.pending_renewal_reference);
@@ -255,8 +259,32 @@ async function chargeOne(
     return;
   }
 
-  await extendSubscription(supabase, row, plan, reference, result.channel);
+  await extendSubscription(supabase, row, plan, reference, result.channel, plan.price_ngn);
   summary.renewed++;
+}
+
+/**
+ * What a stored charge reference was charged at: the amount on the pending payment row the run that made the charge wrote for it (recordIndeterminate), in naira. `null` when there is no such
+ * row (the reference was saved and the process died before the row was written) or when it cannot be read; in both cases the caller falls back to the plan's price today, which is what this
+ * code compared against before, so a read fault never makes a settlement stricter or looser than it was.
+ *
+ * The row is looked up by reference AND by this subscription (a renewal charge's `product_id` is the subscription's own id), so a row that belongs to something else is never used.
+ * Same rule as src/lib/billing/renewals.ts's recordedChargeAmountNgn for Pass renewals.
+ */
+async function recordedChargeAmountNgn(supabase: ReturnType<typeof createServiceRoleClient>, subscriptionId: string, reference: string): Promise<number | null> {
+  const { data, error } = await supabase
+    .from("payment_transactions")
+    .select("amount")
+    .eq("paystack_reference", reference)
+    .eq("product_type", "talent_directory_subscription")
+    .eq("product_id", subscriptionId)
+    .maybeSingle();
+  if (error) {
+    console.error(`[talent-directory-renewal] could not read the recorded amount of ${reference} for subscription=${subscriptionId} (${error.code ?? "no-code"}: ${error.message}); settling against the plan's price today.`);
+    return null;
+  }
+  const amount = data === null ? null : Number(data.amount);
+  return amount !== null && Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 
 async function recordIndeterminate(
@@ -323,6 +351,8 @@ async function extendSubscription(
   plan: { duration_days: number; price_ngn: number },
   reference: string,
   channel: string,
+  // What the card was charged for this period: the plan's price at the time of a fresh charge, or the amount recorded for a recovered one. A row written here says so.
+  chargedNgn: number,
 ) {
   const { data: existing } = await supabase
     .from("payment_transactions")
@@ -340,7 +370,7 @@ async function extendSubscription(
       user_id: row.organizations?.created_by ?? row.organization_id,
       organization_id: row.organization_id,
       rail: "paystack",
-      amount: plan.price_ngn,
+      amount: chargedNgn,
       currency: "NGN",
       product_type: "talent_directory_subscription",
       product_id: row.id,

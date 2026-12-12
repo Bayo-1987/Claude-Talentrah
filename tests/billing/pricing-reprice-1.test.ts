@@ -319,13 +319,12 @@ describe("renewals after the price edit", () => {
   });
 
   /*
-   * KNOWN GAP, found while writing this test (see the PR notes): src/lib/billing/renewals.ts's applyVerifiedSuccess() compares what Paystack settled against the CURRENT pass row's price,
-   * not against the amount of the pending transaction it is settling. A renewal charged at the old price whose outcome was unknown when 0286 landed will therefore be verified as a MISMATCH
-   * (Paystack says 650000 kobo, the row now says 599900), marked failed and the Pass lapsed, although the customer was charged. The plan (rev2, test d) requires the opposite: "verified
-   * and recorded at the amount of THAT transaction". The renewal code is out of this change's scope, so the test states the required behaviour and is marked `fails` until it is fixed;
-   * vitest turns the marker into a failure the moment the code is fixed, so it cannot be forgotten.
+   * A renewal charged at the old price whose outcome was unknown when 0286 landed must be verified against the amount of the pending transaction it is settling, not against the CURRENT pass
+   * row's price: Paystack says 650000 kobo, the row now says 599900, and the customer was charged. The plan (rev2, test d) requires "verified and recorded at the amount of THAT transaction".
+   * This test used to be marked as an expected failure because applyVerifiedSuccess() in src/lib/billing/renewals.ts compared against the row; RENEWAL-PENDING-AMOUNT-1 fixed that, so it is
+   * now an ordinary test and fails if the comparison ever goes back to the row's price.
    */
-  it.fails("a renewal whose charge outcome was unknown is verified and recorded at the amount of THAT transaction, not the new row", async () => {
+  it("a renewal whose charge outcome was unknown is verified and recorded at the amount of THAT transaction, not the new row", async () => {
     const passId = await makePass("Sprint pending", 7, 6500);
     const upId = await duePass(passId);
     // Run 1, before the edit: Paystack times out, so the charge (6500) is of unknown outcome and a reference is kept.
