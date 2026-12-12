@@ -153,7 +153,8 @@ describe("the list query", () => {
     mainRows = [{ id: "a", email: "a@b.c", created_at: "t", referred_by: null }];
     mainCount = 1;
     await listSignups({ page: 1 });
-    expect(recorded).toHaveLength(1);
+    // One read of `profiles` (the list itself) and no second one for referrers. The one other read is the Role column's membership lookup (ADMIN-SIGNUPS-ROLE-1), on another table.
+    expect(recorded.filter((e) => e.table === "profiles")).toHaveLength(1);
   });
 });
 

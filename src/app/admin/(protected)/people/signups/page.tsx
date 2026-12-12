@@ -2,10 +2,10 @@ import Link from "next/link";
 import { requirePermission } from "@/lib/admin/require-admin";
 import { recordAdminAction } from "@/lib/admin/audit";
 import { listSignups } from "@/lib/admin/people/queries";
-import { PAGE_SIZE, describeFilters, parseSignupListParams } from "@/lib/admin/people/signups";
+import { PAGE_SIZE, ROLE_FILTER_OPTIONS, ROLE_LABEL, describeFilters, parseSignupListParams } from "@/lib/admin/people/signups";
 import { NewSignupsBadge } from "@/components/admin/new-signups-badge";
 import { QueueHeader } from "@/components/admin/queue-chrome";
-import { Container, BorderedCard, Button, TextField } from "@/components/ui";
+import { Container, BorderedCard, Button, SelectField, TextField } from "@/components/ui";
 import { formatDateTime } from "@/lib/format/datetime";
 
 export const metadata = {
@@ -85,6 +85,7 @@ export default async function SignupsPage({
     if (spec.email) p.set("email", spec.email);
     if (spec.from) p.set("from", spec.from);
     if (spec.to) p.set("to", spec.to);
+    if (spec.role) p.set("role", spec.role);
     const target = next.page ?? page;
     if (target > 1) p.set("page", String(target));
     const s = p.toString();
@@ -128,8 +129,17 @@ export default async function SignupsPage({
         </div>
         <TextField id="signup-from" label="From" name="from" type="date" defaultValue={spec.from ?? ""} />
         <TextField id="signup-to" label="To" name="to" type="date" defaultValue={spec.to ?? ""} />
+        {/* An employer is anyone who belongs to at least one organisation; a seeker is everyone else (see signups.ts). "All" is no filter. */}
+        <SelectField
+          id="signup-role"
+          label="Role"
+          name="role"
+          defaultValue={spec.role ?? "all"}
+          options={ROLE_FILTER_OPTIONS}
+          placeholder="Role"
+        />
         <Button type="submit">Filter</Button>
-        {(spec.email || spec.from || spec.to) && (
+        {(spec.email || spec.from || spec.to || spec.role) && (
           <Link href="/admin/people/signups" className="text-[13.5px] underline">
             Clear
           </Link>
@@ -156,6 +166,7 @@ export default async function SignupsPage({
                 <th className="py-2 pr-4 font-body text-[12px] uppercase tracking-[0.09em] text-ink-soft">Signed up</th>
                 <th className="py-2 pr-4 font-body text-[12px] uppercase tracking-[0.09em] text-ink-soft">Credits</th>
                 <th className="py-2 pr-4 font-body text-[12px] uppercase tracking-[0.09em] text-ink-soft">Segment</th>
+                <th className="py-2 pr-4 font-body text-[12px] uppercase tracking-[0.09em] text-ink-soft">Role</th>
                 <th className="py-2 font-body text-[12px] uppercase tracking-[0.09em] text-ink-soft">Referred by</th>
               </tr>
             </thead>
@@ -171,6 +182,7 @@ export default async function SignupsPage({
                   </td>
                   <td className="py-2.5 pr-4 tabular-nums">{r.creditsBalance}</td>
                   <td className="py-2.5 pr-4">{r.marketSegment}</td>
+                  <td className="py-2.5 pr-4">{ROLE_LABEL[r.role]}</td>
                   <td className="py-2.5 break-all">
                     {r.referredBy ? (r.referredByEmail ?? r.referredBy) : "—"}
                   </td>

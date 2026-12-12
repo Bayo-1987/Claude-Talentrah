@@ -228,6 +228,8 @@ describe("the date range", () => {
       email_filter: "ada@",
       from: "2026-09-01",
       to: "2026-09-07",
+      // The one key added with the Role filter (ADMIN-SIGNUPS-ROLE-1); the five above are what this has always written. people-signups-role-rule.test.ts pins the pair.
+      role_filter: "all",
     });
   });
 });
@@ -256,6 +258,6 @@ describe("what writes to the audit log", () => {
     // Ids or emails of the listed rows must not be in the trail — the filters
     // already describe what was looked at, and the rows would duplicate the
     // data the log exists to police access to.
-    expect(Object.keys(detail).sort()).toEqual(["email_filter", "from", "page", "page_size", "to"]);
+    expect(Object.keys(detail).sort()).toEqual(["email_filter", "from", "page", "page_size", "role_filter", "to"]);
   });
 });

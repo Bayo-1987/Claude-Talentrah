@@ -34,6 +34,19 @@ export const PAGE_SIZE = 50;
 /** How often the "new since you loaded this" counter re-checks. */
 export const POLL_INTERVAL_MS = 60_000;
 
+/**
+ * What kind of account a person has, for the Role column and the Role filter (ADMIN-SIGNUPS-ROLE-1).
+ *
+ * THERE IS NO ROLE COLUMN ON A PERSON, and none is added. An EMPLOYER is someone with at least one `organization_members` row (any role inside the organisation); a SEEKER is everyone else. The two are exact
+ * complements, so someone who signed up meaning to hire but has no organisation yet is a Seeker here: nothing stored says "signed up as an employer". This is the same rule migration 0285 gives the admin messaging
+ * audiences ('seekers' / 'employers' in the admin messaging segment resolver); tests/admin/people-signups-role.test.ts runs that resolver and this page on the same people and requires the same answer. The nav's own function is
+ * deliberately NOT reused: it pages differently and drops accounts this list shows.
+ */
+export type SignupRole = "seeker" | "employer";
+
+/** The Role filter. Absent means All. */
+export type SignupRoleFilter = "seekers" | "employers";
+
 export interface SignupListSpec {
   page: number;
   /** Partial, case-insensitive email match. Already escaped for LIKE. */
@@ -42,6 +55,8 @@ export interface SignupListSpec {
   from?: string;
   /** Inclusive upper bound, ISO date (YYYY-MM-DD). */
   to?: string;
+  /** Only seekers, or only employers. Absent = everyone. */
+  role?: SignupRoleFilter;
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -87,7 +102,31 @@ export function parseSignupListParams(
   // Swapping is the reading the operator meant.
   if (from && to && from > to) [from, to] = [to, from];
 
-  return { page, email, from, to };
+  return { page, email, from, to, role: parseRoleFilter(firstValue(params.role)) };
+}
+
+/**
+ * Only the two exact words select a role; "all", nothing, and anything else mean no filter. A closed list, not a pass-through, so what a visitor typed into the address bar can never reach the query or the audit
+ * row: the audit detail carries this value, and it is an enum of three words for exactly that reason.
+ */
+function parseRoleFilter(raw: string | undefined): SignupRoleFilter | undefined {
+  const value = (raw ?? "").trim().toLowerCase();
+  return value === "seekers" || value === "employers" ? value : undefined;
+}
+
+/** The Role filter's choices, in the order the control shows them. "all" is the absence of a filter. */
+export const ROLE_FILTER_OPTIONS = [
+  { value: "all", label: "All" },
+  { value: "seekers", label: "Seekers" },
+  { value: "employers", label: "Employers" },
+] as const;
+
+/** The words on screen. */
+export const ROLE_LABEL: Record<SignupRole, string> = { seeker: "Seeker", employer: "Employer" };
+
+/** The rule, as a function: a membership of any role makes an Employer; none makes a Seeker. */
+export function roleOf(hasMembership: boolean): SignupRole {
+  return hasMembership ? "employer" : "seeker";
 }
 
 /** Half-open upper bound, so a `to` of 2026-09-07 includes all of that day. */
@@ -107,7 +146,12 @@ export function pageRange(page: number): { from: number; to: number } {
   return { from: start, to: start + PAGE_SIZE - 1 };
 }
 
-/** What the audit entry records about a view. Filters, never the rows. */
+/**
+ * What the audit entry records about a view. Filters, never the rows.
+ *
+ * The first five keys are what this has always written and keep their values. `role_filter` was added with the Role filter (ADMIN-SIGNUPS-ROLE-1): one more key, an enum ("all", "seekers" or "employers"), never anything a
+ * visitor typed, and never personal data. It is always present ("all" when no role is chosen) so that a reader of the log can tell "looked at everyone" from an entry written before the filter existed, which has no such key.
+ */
 export function describeFilters(spec: SignupListSpec): {
   [key: string]: string | number | boolean | null;
 } {
@@ -117,6 +161,7 @@ export function describeFilters(spec: SignupListSpec): {
     email_filter: spec.email ?? null,
     from: spec.from ?? null,
     to: spec.to ?? null,
+    role_filter: spec.role ?? "all",
   };
 }
 
@@ -177,6 +222,21 @@ export function toSignupRow(
     referredBy,
     referredByEmail: referredBy ? (referrerEmails.get(referredBy) ?? null) : null,
   };
+}
+
+/**
+ * A row as the list shows it: the projection above, plus the person's role.
+ *
+ * Kept OUT of `toSignupRow`/`SignupRow` on purpose. Those are the whitelisted profile projection (nine fields, pinned by tests), and the role is not a profile field: it is worked out from a second table. Adding it beside
+ * the projection, not inside it, keeps "the columns this page reads from profiles" exactly what it was.
+ */
+export interface SignupListRow extends SignupRow {
+  role: SignupRole;
+}
+
+/** `employerIds` is the set of ids, among the people on the page, that hold at least one membership. */
+export function withRole(row: SignupRow, employerIds: ReadonlySet<string>): SignupListRow {
+  return { ...row, role: roleOf(employerIds.has(row.id)) };
 }
 
 /**
