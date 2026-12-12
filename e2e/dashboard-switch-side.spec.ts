@@ -84,7 +84,7 @@ test("the account menu switches sides and remembers the choice, in both directio
   await makeMember(testUser.id);
   await page.goto("/employer/jobs");
   await openMenu(page, "Account menu");
-  await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Switch to Job seeker", "Sign out"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Switch to Job seeker", "Upgrade", "Sign out"]);
   await page.getByRole("menuitem", { name: "Switch to Job seeker" }).click();
   await expectPath(page, "/jobs");
   const seeker = await sideCookie(page);
@@ -99,7 +99,7 @@ test("the account menu switches sides and remembers the choice, in both directio
 
   await openMenu(page, "Account menu");
   // NAV-DROPDOWN-REALIGN-1: a seeker's menu carries Refer a Friend after Settings.
-  await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Refer a Friend", "Switch to Employer", "Sign out"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Refer a Friend", "Switch to Employer", "Upgrade", "Sign out"]);
   await page.getByRole("menuitem", { name: "Switch to Employer" }).click();
   await expect(page).toHaveURL(/\/employer\/jobs$/);
   expect((await sideCookie(page))?.value).toBe("employer");
@@ -108,7 +108,7 @@ test("the account menu switches sides and remembers the choice, in both directio
 test("the seeker menu of an account with no organisation has no switch item", async ({ authedPage: page }) => {
   await page.goto("/jobs");
   await openMenu(page, "Account menu");
-  await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Refer a Friend", "Sign out"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Settings", "Refer a Friend", "Upgrade", "Sign out"]);
 });
 
 test("a non-member who forces the employer side from the menu is refused: no cookie, no move", async ({ authedPage: page }) => {
