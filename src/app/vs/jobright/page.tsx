@@ -96,7 +96,7 @@ const COMPARISON_ROWS: { feature: string; jobright: ReactNode; talentrah: string
         ). Jobright publishes no pricing page.
       </>
     ),
-    talentrah: "NGN credit packs from ₦2,500, or a Pass from ₦6,500 — priced for the Nigerian market",
+    talentrah: "NGN credit packs from ₦1,499, or a Pass from ₦5,999 — priced for the Nigerian market",
   },
   {
     feature: "AI job matching",

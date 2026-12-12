@@ -1,9 +1,16 @@
 /**
  * Founder-decided repricing (2026-09-03), replacing the original build-prompt
  * §6.9 anchors (researched, not validated) with a single fixed anchor: ₦2,500
- * = one CV tailoring. Starter is priced at 20 credits for ₦2,500, so a
- * credit is worth exactly ₦125 — every other cost below is a founder-chosen
+ * = one CV tailoring. Starter was then priced at 20 credits for ₦2,500, so a
+ * credit was worth exactly ₦125 — every other cost below is a founder-chosen
  * multiple of tailoringRun, not an independent re-derivation from §6.9.
+ *
+ * PRICING-REPRICE-1 (0286, 2026-12) changed what the packs charge, not what an
+ * action costs: Starter is now 12 credits for ₦1,499 (about ₦125 a credit) and
+ * Plus 50 credits for ₦4,999 (about ₦100 a credit). The "₦125 per credit" and
+ * "₦2,500 — the anchor" figures in this header and beside tailoringRun below
+ * are the 2026-09-03 decision as made, kept for the record; the live prices
+ * are in src/lib/billing/catalog.ts, which is the only place to read them.
  *
  * The pass-holder cost-probe review (2026-09-03) measured real per-action
  * LLM spend against these prices before they were approved — see that

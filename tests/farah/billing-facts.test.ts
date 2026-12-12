@@ -81,11 +81,11 @@ describe("the prompt", () => {
     const withFacts = buildFarahChatSystemPrompt({ quickAction: "billing-pack-or-pass", facts });
     expect(withFacts).toContain("<platform_facts>");
     expect(withFacts).toContain("</platform_facts>");
-    expect(withFacts).toContain("Starter: 20 credits for ₦2,500");
+    expect(withFacts).toContain("Starter: 12 credits for ₦1,499");
     expect(withFacts.indexOf("Billing question")).toBeLessThan(withFacts.indexOf("<platform_facts>"));
     const without = buildFarahChatSystemPrompt({ quickAction: "billing-pack-or-pass" });
     expect(without).not.toContain("<platform_facts>");
-    expect(without).not.toContain("₦2,500");
+    expect(without).not.toContain("₦1,499");
   });
 
   it("the facts block cannot be closed or forged from inside: facts hold only numbers and catalog names (no user text)", () => {

@@ -29,7 +29,7 @@ export function passTiming(startedAt: string, expiresAt: string, now: number): P
   return { totalDays, daysLeft: left, daysUsed: totalDays - left };
 }
 
-/** "about ₦929 a day": plain division of the price by the days, to the nearest naira. */
+/** "about ₦857 a day": plain division of the price by the days, to the nearest naira. */
 export function perDayNgn(priceNgn: number, durationDays: number): number {
   return Math.round(priceNgn / durationDays);
 }

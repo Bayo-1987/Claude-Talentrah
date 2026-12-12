@@ -60,9 +60,9 @@ describe("passTiming", () => {
 });
 
 describe("perDayNgn", () => {
-  it("plain division to the nearest naira: 929, 450, 333 for the three passes", () => {
-    expect(perDayNgn(6500, 7)).toBe(929);
-    expect(perDayNgn(13500, 30)).toBe(450);
-    expect(perDayNgn(30000, 90)).toBe(333);
+  it("plain division to the nearest naira: 857, 433, 333 for the three passes", () => {
+    expect(perDayNgn(5999, 7)).toBe(857);
+    expect(perDayNgn(12999, 30)).toBe(433);
+    expect(perDayNgn(29999, 90)).toBe(333);
   });
 });

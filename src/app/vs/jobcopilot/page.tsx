@@ -117,7 +117,7 @@ const COMPARISON_ROWS: { feature: string; jobcopilot: ReactNode; talentrah: stri
         or ₦27,000/month; Career Intelligence ₦21,000/year
       </>
     ),
-    talentrah: "Free trial + free weekly Auto-Apply, then NGN credit packs from ₦2,500 or a Pass from ₦6,500",
+    talentrah: "Free trial + free weekly Auto-Apply, then NGN credit packs from ₦1,499 or a Pass from ₦5,999",
   },
   {
     feature: "Scholarships",
@@ -215,7 +215,7 @@ export default function JobCopilotComparisonPage() {
               >
                 its pricing page
               </a>
-              , September 2026) costs less than our 7-Day Pass (₦6,500) — so
+              , September 2026) costs less than our 7-Day Pass (₦5,999) — so
               compare what each includes, not just the number.
             </p>
           </div>

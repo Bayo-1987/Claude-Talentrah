@@ -92,7 +92,7 @@ describe("the /vs comparison pages make honest, sourced claims (send-478)", () =
     expect(flat.includes("no workaround")).toBe(true);
     // Our own catalog yields amounts, so the "ours" set is not empty.
     expect(OUR_AMOUNTS.size).toBeGreaterThanOrEqual(3);
-    expect(OUR_AMOUNTS.has(6500)).toBe(true);
+    expect(OUR_AMOUNTS.has(5999)).toBe(true);
   });
 
   it("case 1 — no absolute claim about a competitor (a small list, on purpose)", () => {

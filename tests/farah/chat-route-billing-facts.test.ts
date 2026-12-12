@@ -64,7 +64,7 @@ describe("the billing chips get the server's facts", () => {
       await (await POST(request({ quickAction: key }))).text();
       expect(seen?.quickAction).toBe(key);
       expect(seen?.facts).toBe(factsFor(FREE));
-      expect(seen?.facts).toContain("Starter: 20 credits for ₦2,500");
+      expect(seen?.facts).toContain("Starter: 12 credits for ₦1,499");
       expect(seen?.facts).toContain("Credit balance: 41 credits");
       expect(seen?.facts).toContain("Free Farah messages left: 2");
     });

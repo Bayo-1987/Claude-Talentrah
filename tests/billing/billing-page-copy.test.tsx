@@ -80,7 +80,7 @@ describe("the credits blurb", () => {
 describe("house wording", () => {
   it("says Resume, never CV, anywhere on the page", async () => {
     const t = text(await render());
-    expect(t).toContain("1 resume tailoring");
+    expect(t).toContain("Directory resume review");
     expect(t).not.toMatch(/\bCVs?\b/);
   });
 });

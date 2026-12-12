@@ -13,7 +13,7 @@ import { PassOverlapNotice } from "@/components/billing/pass-overlap-notice";
  * check. If that ever stops being true, this line has to go with it.
  */
 const PACK_DESCRIPTION: Record<string, string> = {
-  Starter: "1 resume tailoring · credits never expire",
+  Starter: "12 credits, enough for a cover letter. Credits never expire.",
   Plus: "2 tailorings + a cover letter, or a Directory resume review · never expire",
 };
 

@@ -22,7 +22,7 @@ describe("CREDIT_COSTS matches the founder-decided rebase exactly", () => {
     expect(CREDIT_COSTS[key]).toBe(expected);
   });
 
-  it("the anchor holds: Starter (20 credits, ₦2,500) equals exactly one tailoring run", () => {
+  it("the 2026-09-03 anchor holds: one tailoring run is 20 credits at ₦125, ₦2,500 (what the old Starter, 20 credits for ₦2,500, sold)", () => {
     const NGN_PER_CREDIT = 125; // ₦2,500 / 20 credits — the founder's own anchor
     expect(CREDIT_COSTS.tailoringRun * NGN_PER_CREDIT).toBe(2500);
   });
