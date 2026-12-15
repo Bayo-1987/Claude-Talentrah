@@ -130,3 +130,11 @@ describe("both round-trip files use the shared runner (no private copy of the do
     expect(src, `${file} still has its own docker exec call`).not.toMatch(/execFileSync\(\s*"docker"/);
   });
 });
+
+describe("the 0266 rollback-catalog round trip retries a lock conflict (UNIT-0266-DEADLOCK-1)", () => {
+  const ROOT = join(__dirname, "../..");
+  it("its source calls retryOnLockConflict(", () => {
+    const src = readFileSync(join(ROOT, "tests/supabase/migration-0266-rollback-catalog.test.ts"), "utf8");
+    expect(src, "a lock conflict with another file's transaction (40P01) must be retried, not fail the four tests").toContain("retryOnLockConflict(");
+  });
+});
