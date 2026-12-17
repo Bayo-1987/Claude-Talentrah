@@ -440,7 +440,8 @@ async function chargeOne(
        * unrecognised error is evidence of nothing, and defaulting to "cancel
        * the paying customer" on evidence of nothing is precisely the bug.
        */
-      await recordIndeterminate(supabase, row, summary, reference, pass.price_ngn, claimedAt);
+      // A REUSED reference (Paystack never created it, so this attempt is the only charge that can exist) restates the row's amount to what this attempt asked for.
+      await recordIndeterminate(supabase, row, summary, reference, pass.price_ngn, claimedAt, { restateAmount: reference === stored });
       return;
     }
 
@@ -493,7 +494,7 @@ async function chargeOne(
     return;
   }
 
-  const extended = await extendPass(supabase, row, pass, reference, result.channel, summary, { recovered: false });
+  const extended = await extendPass(supabase, row, pass, reference, result.channel, summary, { recovered: false, chargedNgn: pass.price_ngn });
   if (extended.ok) summary.renewed++;
 }
 
@@ -503,12 +504,39 @@ async function noChargeReferenceUnsaved(supabase: Db, summary: RenewalJobSummary
 }
 
 /**
+ * What a stored charge reference was charged at: the amount on the payment row the run that made the charge wrote for it (recordIndeterminate), in naira. `null` when there is no such
+ * row (the reference was saved just before the charge and the process died before anything else was written) or when it cannot be read; in both cases the caller falls back to the Pass's
+ * price today, which is what this code compared against before, so a read fault never makes a settlement stricter or looser than it was.
+ *
+ * Why not simply the Pass's price: that is the price TODAY. A charge made at an earlier price whose outcome was unknown when the price changed is settled at the price it was made at.
+ * The row is looked up by reference AND by this Pass, so a row that belongs to another Pass is never used.
+ */
+async function recordedChargeAmountNgn(supabase: Db, userPassId: string, reference: string): Promise<number | null> {
+  const { data, error } = await supabase
+    .from("payment_transactions")
+    .select("amount")
+    .eq("paystack_reference", reference)
+    .eq("renewal_for_pass_id", userPassId)
+    .maybeSingle();
+  if (error) {
+    console.error(`[pass-renewal] could not read the recorded amount of ${reference} for pass=${userPassId} (${dbCause(error)}); settling against the Pass's price today.`);
+    return null;
+  }
+  const amount = data === null ? null : Number(data.amount);
+  return amount !== null && Number.isFinite(amount) && amount > 0 ? amount : null;
+}
+
+/**
  * A reference whose transaction Paystack reports as a SUCCESS (found when settling a stored reference). Same ground-truth check as fulfill.ts's fulfillPayment — status alone is not the
  * whole claim, and a recurring charge deserves the same backstop as a first one.
  *
+ * The amount it is checked against is the one RECORDED for that charge (`recordedChargeAmountNgn`), not the Pass's price today: a price change between the charge and its settlement must
+ * not turn a charge the customer really paid into a mismatch and lapse their Pass. Without a recorded amount it is the Pass's price today, as it always was. Both recovery paths
+ * (a stored reference that verifies as a success, and a reused reference that is refused and then verifies as a success) come through here.
+ *
  * On a mismatch this deliberately does NOT fall through to "not a success, clear it, try a fresh charge": Paystack is telling us THIS reference already succeeded, so attempting
- * chargeAuthorization again would risk a genuine double charge for one period. Should be unreachable in practice (the charge that created this reference was always requested with
- * pass.price_ngn NGN), which is exactly why a mismatch here is treated as needing a human rather than resolved automatically either way.
+ * chargeAuthorization again would risk a genuine double charge for one period. A mismatch is now a real anomaly (not just a price edit), which is why it is treated as needing a human
+ * rather than resolved automatically either way.
  */
 async function applyVerifiedSuccess(
   supabase: Db,
@@ -518,15 +546,17 @@ async function applyVerifiedSuccess(
   settled: { amount: number; currency: string; channel: string },
   summary: RenewalJobSummary,
 ) {
-  const expectedKobo = Math.round(pass.price_ngn * 100);
+  const recorded = await recordedChargeAmountNgn(supabase, row.id, reference);
+  const expectedNgn = recorded ?? pass.price_ngn;
+  const expectedKobo = Math.round(expectedNgn * 100);
   if (settled.amount === expectedKobo && settled.currency === "NGN") {
-    const extended = await extendPass(supabase, row, pass, reference, settled.channel, summary, { recovered: true });
+    const extended = await extendPass(supabase, row, pass, reference, settled.channel, summary, { recovered: true, chargedNgn: expectedNgn });
     if (extended.ok) summary.renewed++;
     return;
   }
   console.error(
     `[pass-renewal] MISMATCH verifying pending renewal ${reference} for pass ` +
-      `${row.id}: expected ${expectedKobo} kobo NGN, Paystack confirmed ${settled.amount} ` +
+      `${row.id}: expected ${expectedKobo} kobo NGN (${recorded === null ? "the Pass's price today; no recorded amount" : "the amount recorded for that charge"}), Paystack confirmed ${settled.amount} ` +
       `${settled.currency}. NOT extending. NOT retrying — Paystack already reports success for this ` +
       `reference, so a fresh charge would risk billing twice. Needs manual reconciliation.`,
   );
@@ -591,6 +621,7 @@ async function recordIndeterminate(
   reference: string,
   amountNgn: number | null,
   claimedAt: string,
+  opts: { restateAmount?: boolean } = {},
 ) {
   const attempts = row.renewal_attempt_count + 1;
 
@@ -610,6 +641,7 @@ async function recordIndeterminate(
       console.error(`[pass-renewal] could not record the pending payment ${reference} for pass=${row.id} (${dbCause(error)}).`);
       recordRenewalError(summary, row.id, `The pending payment ${reference} could not be recorded (${dbCause(error)}).`);
     }
+    if (error?.code === "23505" && opts.restateAmount) await restatePendingAmount(supabase, row.id, summary, reference, amountNgn);
   }
 
   if (attempts >= MAX_INDETERMINATE_RENEWAL_ATTEMPTS) {
@@ -681,6 +713,28 @@ async function recordIndeterminate(
   });
 }
 
+/**
+ * The row already exists because an EARLIER run charged this reference at the price of that day and never learned the outcome; Paystack then said it had never created it, and this run
+ * asked again, at today's price. The only charge that can exist is this one, so the row must say its amount: the settlement check compares against the recorded amount.
+ *
+ * Read first, write only when the row is still `pending` for this Pass and holds a different amount (a row already at success or failed is never touched: the no-downgrade rule). Every
+ * step is checked and a failure is loud, never silent.
+ */
+async function restatePendingAmount(supabase: Db, userPassId: string, summary: RenewalJobSummary, reference: string, amountNgn: number) {
+  const read = await supabase.from("payment_transactions").select("id, amount, status").eq("paystack_reference", reference).eq("renewal_for_pass_id", userPassId).maybeSingle();
+  if (read.error) {
+    console.error(`[pass-renewal] could not read the pending payment ${reference} to restate its amount for pass=${userPassId} (${dbCause(read.error)}).`);
+    recordRenewalError(summary, userPassId, `The pending payment ${reference} could not be read to update it to the amount of the new attempt (${dbCause(read.error)}).`);
+    return;
+  }
+  if (!read.data || read.data.status !== "pending" || Number(read.data.amount) === amountNgn) return;
+  const restated = await supabase.from("payment_transactions").update({ amount: amountNgn }).eq("id", read.data.id).eq("status", "pending").select("id");
+  if (restated.error || restated.data?.length !== 1) {
+    console.error(`[pass-renewal] could not restate the amount of the pending payment ${reference} for pass=${userPassId} (${dbCause(restated.error)}).`);
+    recordRenewalError(summary, userPassId, `The pending payment ${reference} could not be updated to the amount of the new attempt (${dbCause(restated.error)}).`);
+  }
+}
+
 type ExtendResult = { ok: true } | { ok: false; step: "extension"; error: string };
 
 /**
@@ -697,7 +751,8 @@ async function extendPass(
   reference: string,
   channel: string,
   summary: RenewalJobSummary,
-  opts: { recovered: boolean },
+  // `chargedNgn` is what the card was charged for this period: the Pass's price at the time of a fresh charge, or the amount recorded for a recovered one. It is what the payment row says.
+  opts: { recovered: boolean; chargedNgn: number },
 ): Promise<ExtendResult> {
   /*
    * Update-or-insert on the reference rather than a plain insert. A recovered
@@ -707,9 +762,9 @@ async function extendPass(
    * misleading record this fix exists to avoid, just in the opposite direction.
    * Every step is checked: a failed READ is an error, never "no row".
    */
-  const paymentRow = await recordPaymentSuccess(supabase, row, pass, reference, channel);
+  const paymentRow = await recordPaymentSuccess(supabase, row, opts.chargedNgn, reference, channel);
   if (!paymentRow.ok) {
-    console.error(`[pass-renewal] PAYMENT ROW NOT RECORDED pass=${row.id} reference=${reference} amount=${pass.price_ngn} step=${paymentRow.step} cause=${paymentRow.error}. The Pass is still extended.`);
+    console.error(`[pass-renewal] PAYMENT ROW NOT RECORDED pass=${row.id} reference=${reference} amount=${opts.chargedNgn} step=${paymentRow.step} cause=${paymentRow.error}. The Pass is still extended.`);
     recordRenewalError(summary, row.id, `The successful payment ${reference} could not be recorded (${paymentRow.step}: ${paymentRow.error}); the Pass was extended anyway.`);
   }
 
@@ -733,7 +788,7 @@ async function extendPass(
       })
       .eq("id", row.id)
       .select("id");
-    if (error || data?.length !== 1) return extensionFailed(summary, row, pass, reference, row.expires_at, dbCause(error));
+    if (error || data?.length !== 1) return extensionFailed(summary, row, opts.chargedNgn, reference, row.expires_at, dbCause(error));
     return { ok: true };
   }
 
@@ -752,7 +807,7 @@ async function extendPass(
   };
   const first = await supabase.from("user_passes").update(values).eq("id", row.id).select("id");
   if (!first.error && first.data?.length === 1) return { ok: true };
-  if (!first.error) return extensionFailed(summary, row, pass, reference, newExpiryIso, "no row matched");
+  if (!first.error) return extensionFailed(summary, row, opts.chargedNgn, reference, newExpiryIso, "no row matched");
 
   // The database reported an error: ONE retry. It writes the SAME newExpiry (computed once above, never recomputed from a new read) and is fenced on the OLD expiry, so a first write that
   // had in fact committed cannot be applied a second time.
@@ -761,27 +816,27 @@ async function extendPass(
   if (!retry.error) {
     const { data: now } = await supabase.from("user_passes").select("expires_at").eq("id", row.id).maybeSingle();
     if (now && Date.parse(now.expires_at) === newExpiry.getTime()) return { ok: true };
-    return extensionFailed(summary, row, pass, reference, newExpiryIso, "no row matched on the retry and the expiry is not the one intended");
+    return extensionFailed(summary, row, opts.chargedNgn, reference, newExpiryIso, "no row matched on the retry and the expiry is not the one intended");
   }
-  return extensionFailed(summary, row, pass, reference, newExpiryIso, dbCause(retry.error));
+  return extensionFailed(summary, row, opts.chargedNgn, reference, newExpiryIso, dbCause(retry.error));
 }
 
 function extensionFailed(
   summary: RenewalJobSummary,
   row: { id: string; user_id: string },
-  pass: { price_ngn: number },
+  chargedNgn: number,
   reference: string,
   intendedExpiry: string,
   cause: string,
 ): ExtendResult {
   console.error(
-    `[pass-renewal] CHARGED BUT NOT EXTENDED pass=${row.id} user=${row.user_id} reference=${reference} amount=${pass.price_ngn} intended_expiry=${intendedExpiry} cause=${cause}. ` +
+    `[pass-renewal] CHARGED BUT NOT EXTENDED pass=${row.id} user=${row.user_id} reference=${reference} amount=${chargedNgn} intended_expiry=${intendedExpiry} cause=${cause}. ` +
       `Not lapsed; the reference and next_renewal_date are untouched, so the next run settles it through the stored reference.`,
   );
   recordRenewalError(
     summary,
     row.id,
-    `NEEDS RECONCILIATION: charged but not extended. Reference ${reference}, amount ${pass.price_ngn} NGN, intended expiry ${intendedExpiry}. The Pass was not lapsed; the next run settles it through the stored reference.`,
+    `NEEDS RECONCILIATION: charged but not extended. Reference ${reference}, amount ${chargedNgn} NGN, intended expiry ${intendedExpiry}. The Pass was not lapsed; the next run settles it through the stored reference.`,
   );
   return { ok: false, step: "extension", error: cause };
 }
@@ -792,14 +847,16 @@ type PaymentRowResult = { ok: true } | { ok: false; step: "read" | "update" | "i
 async function recordPaymentSuccess(
   supabase: Db,
   row: { id: string; user_id: string; pass_id: string; authorization_code: string | null },
-  pass: { price_ngn: number },
+  chargedNgn: number,
   reference: string,
   channel: string,
 ): Promise<PaymentRowResult> {
   const toSuccess = async (id: string): Promise<PaymentRowResult> => {
+    // The amount is written with the status: a reference Paystack never created is charged again at today's price under the SAME reference, and the row the timed-out run wrote must then
+    // say what the card was charged now. For every other row this writes the value it already holds.
     const { data, error } = await supabase
       .from("payment_transactions")
-      .update({ status: "success", channel, authorization_code: row.authorization_code })
+      .update({ status: "success", amount: chargedNgn, channel, authorization_code: row.authorization_code })
       .eq("id", id)
       .select("id");
     if (error || data?.length !== 1) return { ok: false, step: "update", error: dbCause(error) };
@@ -813,7 +870,7 @@ async function recordPaymentSuccess(
   const insert = await supabase.from("payment_transactions").insert({
     user_id: row.user_id,
     rail: "paystack",
-    amount: pass.price_ngn,
+    amount: chargedNgn,
     currency: "NGN",
     product_type: "pass",
     product_id: row.pass_id,
