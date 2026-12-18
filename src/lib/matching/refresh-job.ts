@@ -1,7 +1,9 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import type { ScoredJobLike } from "./compute-and-store";
-import { refreshUsers, type ScorableJobPosting } from "./refresh-users";
+import { refreshUsers, type CandidateCoverage, type CoverageMarker, type CoverageOptions, type ScorableJobPosting } from "./refresh-users";
+import { COVERAGE_SAFETY_MARGIN_MS, MATCH_COVERAGE_VERSION } from "./coverage-version";
+import { deleteRescoredBelowFloor, splitByFloor } from "./floor-persist";
 import { freshnessFloorISO } from "@/lib/jobs/freshness";
 import { chunkInList } from "@/lib/supabase/in-list";
 import type { StructuredResume } from "@/lib/resume/types";
@@ -110,6 +112,10 @@ export interface MatchScoreRefreshSummary {
   /** Distinct postings that gained a score for at least one user. */
   distinctPostingsScored: number;
   failed: number;
+  /** Users skipped without any database read because their scored-through marker was current (0287). */
+  usersSkippedByMarker: number;
+  /** Scored-through markers written this run (0287). */
+  markersSaved: number;
   errors: Array<{ userId: string; message: string }>;
   /** False only when `shouldStop` (the post-ingest deadline) ended the run early; the rest is left to the next run. */
   complete: boolean;
@@ -220,6 +226,25 @@ export async function persistScoresOrRetryStale(
   scored: ScoredJobLike[],
   mode: PersistMode = "overwrite",
 ): Promise<{ persisted: number; ok: boolean; insertedIds?: string[] }> {
+  // MATCH-SCORES-FLOOR-1 (floor-persist.ts): a score under the floor is written only for a protected pair. In "overwrite" mode, where an older row
+  // may exist for a pair just re-scored, an unprotected pair under the floor has that row deleted. "insert-missing" never deletes: it only fills
+  // pairs that have no row, and never touches one another writer got in first.
+  const { keep, drop } = await splitByFloor(admin, userId, scored, "match-score-refresh");
+  const written =
+    keep.length > 0
+      ? await writeScoreRows(admin, userId, keep, mode)
+      : { persisted: 0, ok: true, ...(mode === "insert-missing" ? { insertedIds: [] as string[] } : {}) };
+  if (!written.ok || mode !== "overwrite" || drop.length === 0) return written;
+  const cleared = await deleteRescoredBelowFloor(admin, userId, drop.map((s) => s.job.id), "match-score-refresh");
+  return cleared.ok ? written : { ...written, ok: false };
+}
+
+async function writeScoreRows(
+  admin: ReturnType<typeof createServiceRoleClient>,
+  userId: string,
+  scored: ScoredJobLike[],
+  mode: PersistMode,
+): Promise<{ persisted: number; ok: boolean; insertedIds?: string[] }> {
   const rows = scored.map((s) => ({
     user_id: userId,
     job_posting_id: s.job.id,
@@ -287,6 +312,82 @@ export async function persistScoresOrRetryStale(
   return { persisted: 0, ok: false };
 }
 
+/**
+ * The scored-through markers (0287) for this run's candidates, or `undefined` when they cannot be read. Failing open is deliberate: without
+ * markers the run behaves as it did before 0287 (every pair with no row is evaluated, and anything under the floor is simply not written), which
+ * costs time but is never wrong. The table is small (one row per user holding a base resume), so it is read whole, in pages, rather than with an
+ * id list that would not fit in a URL.
+ */
+async function buildCoverage(
+  admin: ReturnType<typeof createServiceRoleClient>,
+  candidates: Array<{ userId: string; resumeId: string; resumeStamp: string }>,
+  scoredThrough: string,
+): Promise<CoverageOptions | undefined> {
+  const markers = new Map<string, CoverageMarker>();
+  const PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await admin
+      .from("match_score_coverage")
+      .select("user_id, scored_through, resume_id, resume_stamp, scoring_version")
+      .order("user_id")
+      .range(from, from + PAGE - 1);
+    if (error) {
+      console.error(`[match-score-refresh] could not read coverage markers; running without them: ${error.message}`);
+      return undefined;
+    }
+    for (const r of data ?? []) {
+      markers.set(r.user_id, {
+        scoredThrough: r.scored_through,
+        resumeId: r.resume_id,
+        resumeStamp: r.resume_stamp,
+        scoringVersion: r.scoring_version,
+      });
+    }
+    if (!data || data.length < PAGE) break;
+  }
+  const byUser = new Map<string, CandidateCoverage>();
+  for (const c of candidates) byUser.set(c.userId, { resumeId: c.resumeId, resumeStamp: c.resumeStamp, marker: markers.get(c.userId) ?? null });
+  return {
+    byUser,
+    scoringVersion: MATCH_COVERAGE_VERSION,
+    scoredThrough,
+    async saveMarker(userId, marker) {
+      try {
+        const { error } = await admin.from("match_score_coverage").upsert(
+          {
+            user_id: userId,
+            scored_through: marker.scoredThrough,
+            resume_id: marker.resumeId,
+            resume_stamp: marker.resumeStamp,
+            scoring_version: marker.scoringVersion,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id" },
+        );
+        if (error) {
+          console.error(`[match-score-refresh] could not save the coverage marker for ${userId}: ${error.message}`);
+          return false;
+        }
+        return true;
+      } catch (err) {
+        console.error(`[match-score-refresh] could not save the coverage marker for ${userId}:`, err);
+        return false;
+      }
+    },
+  };
+}
+
+/**
+ * The later of a posting's two stamps, as an ISO string, or `undefined` when either is missing or unreadable. `undefined` means "always look at
+ * this posting" (refresh-users.ts), the safe direction: a posting whose stamp cannot be read is never skipped on the strength of one.
+ */
+export function postingStamp(createdAt: string | null | undefined, inputsChangedAt: string | null | undefined): string | undefined {
+  const a = Date.parse(createdAt ?? "");
+  const b = Date.parse(inputsChangedAt ?? "");
+  if (Number.isNaN(a) || Number.isNaN(b)) return undefined;
+  return new Date(Math.max(a, b)).toISOString();
+}
+
 export async function runMatchScoreRefreshJob(opts: MatchScoreRefreshOptions = {}): Promise<MatchScoreRefreshSummary> {
   const summary: MatchScoreRefreshSummary = {
     ok: true,
@@ -297,12 +398,16 @@ export async function runMatchScoreRefreshJob(opts: MatchScoreRefreshOptions = {
     postingsScored: 0,
     distinctPostingsScored: 0,
     failed: 0,
+    usersSkippedByMarker: 0,
+    markersSaved: 0,
     errors: [],
     complete: true,
     stoppedBy: null,
   };
 
   const admin = createServiceRoleClient();
+  // The marker's "through" time: taken BEFORE the board is read, less the margin (coverage-version.ts explains the margin).
+  const scoredThrough = new Date(Date.now() - COVERAGE_SAFETY_MARGIN_MS).toISOString();
 
   // The whole eligible board, fetched ONCE per run — it's the same set for
   // every user this run considers, unlike match_scores coverage which is
@@ -323,7 +428,7 @@ export async function runMatchScoreRefreshJob(opts: MatchScoreRefreshOptions = {
   // first, not an arbitrary scan-order slice of them.
   const { data: rawPostings, error: postingsError } = await admin
     .from("job_postings")
-    .select("id, title, structured_jd, seniority, organization_id")
+    .select("id, title, structured_jd, seniority, organization_id, created_at, score_inputs_changed_at")
     .eq("status", "open")
     // 0202: a superseded duplicate is hidden everywhere, so it is not scored either.
     .is("superseded_at", null)
@@ -344,6 +449,7 @@ export async function runMatchScoreRefreshJob(opts: MatchScoreRefreshOptions = {
     structuredJd: p.structured_jd,
     seniority: p.seniority,
     organizationId: p.organization_id,
+    stampedAt: postingStamp(p.created_at, p.score_inputs_changed_at),
   }));
 
   const organizationIds = Array.from(
@@ -371,7 +477,7 @@ export async function runMatchScoreRefreshJob(opts: MatchScoreRefreshOptions = {
 
   const { data: candidates, error: candidatesError } = await admin
     .from("resumes")
-    .select("user_id")
+    .select("user_id, id, content_changed_at")
     .eq("is_base", true)
     .limit(MAX_USERS_PER_RUN);
 
@@ -391,6 +497,12 @@ export async function runMatchScoreRefreshJob(opts: MatchScoreRefreshOptions = {
         `cap are never refreshed — this job needs to become set-based before it is hit`,
     );
   }
+
+  const coverage = await buildCoverage(
+    admin,
+    (candidates ?? []).map((c) => ({ userId: c.user_id, resumeId: c.id, resumeStamp: c.content_changed_at })),
+    scoredThrough,
+  );
 
   const run = await refreshUsers(
     {
@@ -414,13 +526,15 @@ export async function runMatchScoreRefreshJob(opts: MatchScoreRefreshOptions = {
     },
     eligible,
     (candidates ?? []).map((c) => c.user_id),
-    { shouldStop: opts.shouldStop },
+    { shouldStop: opts.shouldStop, ...(coverage ? { coverage } : {}) },
   );
   summary.usersUpToDate = run.usersUpToDate;
   summary.usersRefreshed = run.usersRefreshed;
   summary.postingsScored = run.postingsScored;
   summary.distinctPostingsScored = run.distinctPostingsScored;
   summary.failed = run.failed;
+  summary.usersSkippedByMarker = run.usersSkippedByMarker;
+  summary.markersSaved = run.markersSaved;
   summary.errors = run.errors;
   summary.complete = run.complete;
   summary.stoppedBy = run.stoppedBy;
@@ -428,7 +542,8 @@ export async function runMatchScoreRefreshJob(opts: MatchScoreRefreshOptions = {
   console.log(
     `[match-score-refresh] eligiblePostings=${summary.eligiblePostings} usersConsidered=${summary.usersConsidered} ` +
       `usersUpToDate=${summary.usersUpToDate} usersRefreshed=${summary.usersRefreshed} ` +
-      `postingsScored=${summary.postingsScored} failed=${summary.failed} complete=${summary.complete}`,
+      `postingsScored=${summary.postingsScored} failed=${summary.failed} complete=${summary.complete} ` +
+      `skippedByMarker=${summary.usersSkippedByMarker} markersSaved=${summary.markersSaved}`,
   );
   return summary;
 }
