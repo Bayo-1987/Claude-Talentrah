@@ -2523,6 +2523,7 @@ export type Database = {
           salary_max: number | null
           salary_min: number | null
           salary_unit: Database["public"]["Enums"]["salary_unit"] | null
+          score_inputs_changed_at: string
           search_vector: unknown
           seniority: Database["public"]["Enums"]["seniority_level"] | null
           source_type: Database["public"]["Enums"]["job_source_type"]
@@ -2579,6 +2580,7 @@ export type Database = {
           salary_max?: number | null
           salary_min?: number | null
           salary_unit?: Database["public"]["Enums"]["salary_unit"] | null
+          score_inputs_changed_at?: string
           search_vector?: unknown
           seniority?: Database["public"]["Enums"]["seniority_level"] | null
           source_type: Database["public"]["Enums"]["job_source_type"]
@@ -2635,6 +2637,7 @@ export type Database = {
           salary_max?: number | null
           salary_min?: number | null
           salary_unit?: Database["public"]["Enums"]["salary_unit"] | null
+          score_inputs_changed_at?: string
           search_vector?: unknown
           seniority?: Database["public"]["Enums"]["seniority_level"] | null
           source_type?: Database["public"]["Enums"]["job_source_type"]
@@ -2748,6 +2751,41 @@ export type Database = {
             foreignKeyName: "job_tailoring_requests_user_id_fkey"
             columns: ["user_id"]
             isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      match_score_coverage: {
+        Row: {
+          resume_id: string
+          resume_stamp: string
+          scored_through: string
+          scoring_version: number
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          resume_id: string
+          resume_stamp: string
+          scored_through: string
+          scoring_version: number
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          resume_id?: string
+          resume_stamp?: string
+          scored_through?: string
+          scoring_version?: number
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "match_score_coverage_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
             referencedRelation: "profiles"
             referencedColumns: ["id"]
           },
@@ -3911,6 +3949,7 @@ export type Database = {
       }
       resumes: {
         Row: {
+          content_changed_at: string
           created_at: string
           id: string
           is_base: boolean
@@ -3924,6 +3963,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          content_changed_at?: string
           created_at?: string
           id?: string
           is_base?: boolean
@@ -3937,6 +3977,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          content_changed_at?: string
           created_at?: string
           id?: string
           is_base?: boolean

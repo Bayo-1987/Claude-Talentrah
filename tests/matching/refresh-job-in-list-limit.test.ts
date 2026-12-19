@@ -136,9 +136,11 @@ function makeFake(opts: FakeOptions) {
 
     if (table === "resumes" && method === "GET") {
       const select = url.searchParams.get("select");
-      if (select === "user_id") {
+      if (select?.startsWith("user_id")) {
         const limit = Number(url.searchParams.get("limit") ?? Infinity);
-        return respond(json((opts.users ?? []).slice(0, limit).map((user_id) => ({ user_id }))));
+        return respond(
+          json((opts.users ?? []).slice(0, limit).map((user_id) => ({ user_id, id: `resume-${user_id}`, content_changed_at: "2026-01-01T00:00:00Z" }))),
+        );
       }
       return respond(
         json({
@@ -151,6 +153,11 @@ function makeFake(opts: FakeOptions) {
           },
         }),
       );
+    }
+
+    // The scored-through markers (0287): none stored, and a marker write is accepted and ignored. Those requests are not what this file counts.
+    if (table === "match_score_coverage") {
+      return method === "GET" ? respond(json([])) : respond(new Response(null, { status: 201 }));
     }
 
     if (table === "match_scores" && method === "GET") {
@@ -189,8 +196,8 @@ async function inUrlLength(n: number): Promise<number> {
 const scoredFor = (ids: string[]): ScoredJobLike[] =>
   ids.map((id) => ({
     job: { id },
-    score: 50,
-    tier: getMatchTier(50),
+    score: 70, // at or above the floor: a score under it is deliberately not written for an unprotected pair
+    tier: getMatchTier(70),
     explanation: { matchedSkills: [], missingSkills: [], seniorityAlignment: "unknown" },
   }));
 

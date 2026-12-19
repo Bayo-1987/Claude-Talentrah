@@ -20,6 +20,19 @@ export const MATCH_TIER_TEXT_CLASS: Record<MatchTier, string> = {
   fair: "text-amber",
 };
 
+/**
+ * THE ONE FLOOR. A score under this has no tier (`getDisplayMatchTier` below), is shown nowhere as a match, and is no longer STORED in
+ * `match_scores` unless the pair is protected (an applications row or an auto_apply_queue row exists for it; see
+ * src/lib/matching/floor-persist.ts). 60 is the bottom of the tier system (Fair 60-69, Good 70-79, Excellent 80+) and the lowest score any
+ * reader acts on: promoted ads read `>= 60`, the digest and win-back `>= 70`, Auto-Apply `>= 80`.
+ *
+ * EVERY READER THRESHOLD MUST BE AT OR ABOVE THIS, because a pair under it has no row to read.
+ * tests/matching/match-scores-floor-readers.test.ts fails if one is lower. Changing this number also changes
+ * `MATCH_COVERAGE_VERSION` (src/lib/matching/coverage-version.ts), so every user is re-evaluated: a pair that was skipped at the old floor must be
+ * looked at again at a lower one.
+ */
+export const MATCH_SCORE_FLOOR = 60;
+
 export function getMatchTier(score: number): MatchTier {
   if (score >= 80) return "excellent";
   if (score >= 70) return "good";
@@ -50,7 +63,7 @@ export function getMatchTier(score: number): MatchTier {
  * (63/78/92) with no sub-60 value, so it has nothing to change either.
  */
 export function getDisplayMatchTier(score: number): MatchTier | null {
-  if (score < 60) return null;
+  if (score < MATCH_SCORE_FLOOR) return null;
   return getMatchTier(score);
 }
 

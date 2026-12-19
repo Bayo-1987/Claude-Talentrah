@@ -67,6 +67,7 @@ handed over.
 | `job_postings.admin_reviewed_by` | profiles | SET NULL | detach | an admin's review of someone else's posting |
 | `job_postings.removed_by` | profiles | SET NULL | detach | an admin's removal of someone else's posting |
 | `job_tailoring_requests.user_id` | profiles | CASCADE | delete | tailoring requests, resumes and cover letters generated for the person |
+| `match_score_coverage.user_id` | profiles | CASCADE | internal | refresh bookkeeping (0287): how far the match-score job has evaluated for the person |
 | `match_scores.user_id` | profiles | CASCADE | delete | the person's own scores |
 | `mentor_profiles.reviewed_by` | profiles | SET NULL | detach | an admin's vetting of someone else's mentor application |
 | `mentor_profiles.user_id` | profiles | CASCADE | decide | a mentor with sessions, reviews or payouts cannot be deleted (three NO ACTION references and the counterparties' records): PR 3 decides what survives. Until then the account is blocked at request time for paid sessions and unpaid payouts |
