@@ -1,0 +1,46 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the output is what it was before the measurement (order, scores, paging, suggestions, ties) > a country filter 1`] = `
+{
+  "cards": "0005:79 0011:79 0017:79 0023:79 0029:79 0035:79 0041:79 0047:79 0053:79 0059:79 0065:79 0071:79 0077:79 0083:79 0089:79 0095:79 0101:79 0107:79 0113:79 0119:79 0125:79 0131:79 0137:79 0143:79",
+  "countries": "[{"Nigeria":1150,"Ghana":1150,"Kenya":575,"South Africa":575},2300]",
+  "paging": "Page 1 of 48 · 1150 jobs",
+  "suggestions": "[{"kind":"title","value":"Gossamer Product Manager","count":460},{"kind":"title","value":"Marmalade Designer","count":460},{"kind":"title","value":"Pelican Support Lead","count":460},{"kind":"title","value":"Quillwort Analyst","count":460},{"kind":"title","value":"Zebrafinch Engineer","count":460},{"kind":"company","value":"Copper Lantern","count":767},{"kind":"company","value":"Umbrella Orchard","count":767},{"kind":"company","value":"Violet Harbour","count":766},{"kind":"location","value":"Accra, Ghana","count":575},{"kind":"location","value":"Berlin","count":575},{"kind":"location","value":"Lagos, Nigeria","count":575},{"kind":"location","value":"Remote","count":575}]",
+}
+`;
+
+exports[`the output is what it was before the measurement (order, scores, paging, suggestions, ties) > a search 1`] = `
+{
+  "cards": "0000:79 0001:50 0002:50 0003:50 0004:0 0005:79 0006:79 0007:50 0008:50 0009:50 0010:0 0011:79 0012:79 0013:50 0014:50 0015:50 0016:0 0017:79 0018:79 0019:50 0020:50 0021:50 0022:0 0023:79 0024:79 0025:50 0026:50 0027:50 0028:0 0029:79 0030:79 0031:50 0032:50 0033:50 0034:0 0035:79 0036:79 0037:50 0038:50 0039:50",
+  "countries": "[{"Nigeria":20,"Ghana":20,"Kenya":10,"South Africa":10},40]",
+  "paging": "",
+  "suggestions": "[{"kind":"title","value":"Gossamer Product Manager","count":460},{"kind":"title","value":"Marmalade Designer","count":460},{"kind":"title","value":"Pelican Support Lead","count":460},{"kind":"title","value":"Quillwort Analyst","count":460},{"kind":"title","value":"Zebrafinch Engineer","count":460},{"kind":"company","value":"Copper Lantern","count":767},{"kind":"company","value":"Umbrella Orchard","count":767},{"kind":"company","value":"Violet Harbour","count":766},{"kind":"location","value":"Accra, Ghana","count":575},{"kind":"location","value":"Berlin","count":575},{"kind":"location","value":"Lagos, Nigeria","count":575},{"kind":"location","value":"Remote","count":575}]",
+}
+`;
+
+exports[`the output is what it was before the measurement (order, scores, paging, suggestions, ties) > external 1`] = `
+{
+  "cards": "0000:79 0006:79 0012:79 0018:79 0024:79 0030:79 0036:79 0042:79 0048:79 0054:79 0060:79 0066:79 0072:79 0078:79 0084:79 0090:79 0096:79 0102:79 0108:79 0114:79 0120:79 0126:79 0132:79 0138:79",
+  "countries": "[{"Nigeria":1150,"Ghana":1150,"Kenya":575,"South Africa":575},2300]",
+  "paging": "Page 1 of 84 · 2000 jobs",
+  "suggestions": "[{"kind":"title","value":"Gossamer Product Manager","count":460},{"kind":"title","value":"Marmalade Designer","count":460},{"kind":"title","value":"Pelican Support Lead","count":460},{"kind":"title","value":"Quillwort Analyst","count":460},{"kind":"title","value":"Zebrafinch Engineer","count":460},{"kind":"company","value":"Copper Lantern","count":767},{"kind":"company","value":"Umbrella Orchard","count":767},{"kind":"company","value":"Violet Harbour","count":766},{"kind":"location","value":"Accra, Ghana","count":575},{"kind":"location","value":"Berlin","count":575},{"kind":"location","value":"Lagos, Nigeria","count":575},{"kind":"location","value":"Remote","count":575}]",
+}
+`;
+
+exports[`the output is what it was before the measurement (order, scores, paging, suggestions, ties) > recommended, page 1 1`] = `
+{
+  "cards": "2222:50* 0000:79 0006:79 0012:79 0018:79 0024:79 0030:79 0036:79 0042:79 0048:79 0054:79 0060:79 0066:79 0072:79 0078:79 0084:79 0090:79 0096:79 0005:79 0011:79 0017:79 0023:79 0029:79 0035:79",
+  "countries": "[{"Nigeria":1150,"Ghana":1150,"Kenya":575,"South Africa":575},2300]",
+  "paging": "Page 1 of 84 · 2000 jobs",
+  "suggestions": "[{"kind":"title","value":"Gossamer Product Manager","count":460},{"kind":"title","value":"Marmalade Designer","count":460},{"kind":"title","value":"Pelican Support Lead","count":460},{"kind":"title","value":"Quillwort Analyst","count":460},{"kind":"title","value":"Zebrafinch Engineer","count":460},{"kind":"company","value":"Copper Lantern","count":767},{"kind":"company","value":"Umbrella Orchard","count":767},{"kind":"company","value":"Violet Harbour","count":766},{"kind":"location","value":"Accra, Ghana","count":575},{"kind":"location","value":"Berlin","count":575},{"kind":"location","value":"Lagos, Nigeria","count":575},{"kind":"location","value":"Remote","count":575}]",
+}
+`;
+
+exports[`the output is what it was before the measurement (order, scores, paging, suggestions, ties) > recommended, page 3 1`] = `
+{
+  "cards": "0186:79 0192:79 0198:79 0101:79 0107:79 0113:79 0119:79 0125:79 0131:79 0137:79 0143:79 0149:79 0155:79 0161:79 0167:79 0173:79 0179:79 0185:79 0191:79 0197:79 0204:79 0210:79 0216:79 0222:79",
+  "countries": "[{"Nigeria":1150,"Ghana":1150,"Kenya":575,"South Africa":575},2300]",
+  "paging": "Page 3 of 84 · 2000 jobs",
+  "suggestions": "[{"kind":"title","value":"Gossamer Product Manager","count":460},{"kind":"title","value":"Marmalade Designer","count":460},{"kind":"title","value":"Pelican Support Lead","count":460},{"kind":"title","value":"Quillwort Analyst","count":460},{"kind":"title","value":"Zebrafinch Engineer","count":460},{"kind":"company","value":"Copper Lantern","count":767},{"kind":"company","value":"Umbrella Orchard","count":767},{"kind":"company","value":"Violet Harbour","count":766},{"kind":"location","value":"Accra, Ghana","count":575},{"kind":"location","value":"Berlin","count":575},{"kind":"location","value":"Lagos, Nigeria","count":575},{"kind":"location","value":"Remote","count":575}]",
+}
+`;

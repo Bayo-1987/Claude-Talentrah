@@ -64,6 +64,7 @@ import {
   type RankRow,
   type RankRowRaw,
 } from "@/lib/jobs/feed-window";
+import { startFeedTiming } from "@/lib/jobs/feed-timing";
 import { fetchListablePending } from "@/lib/auto-apply/listable-pending";
 import { getViewerOrganizationIds } from "@/lib/employer/membership";
 import { logCountryDefaultEvent } from "@/lib/jobs/country-events";
@@ -115,6 +116,8 @@ const VALID_SENIORITIES: readonly string[] = Constants.public.Enums.seniority_le
  */
 
 export default async function JobsPage({ searchParams }: { searchParams: SearchParams }) {
+  // TEMPORARY (FEED-LATENCY-1): measurement only. Written for ranked tabs, from after() below. See src/lib/jobs/feed-timing.ts to remove it.
+  const timing = startFeedTiming();
   /*
    * send-484 — signed-out branch, added ABOVE the existing signed-in body, which is otherwise untouched:
    * same requireUser(), same queries, same markup. A session with no profile row degrades to "signed out"
@@ -223,6 +226,8 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
    * builder awaited in two places would issue two requests — `applications`
    * is read here AND inside the Saved branch, which is exactly that shape.
    */
+  timing.stamp("start_to_first_read_ms");
+  timing.open("first_reads_wall_ms");
   const baseResumeQuery = (async () =>
     supabase
       .from("resumes")
@@ -509,7 +514,9 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
     const orgIds = await viewerOrgIds;
     if (usesRankWindow) {
       // In chunks of 1000: the API answers at most its Max rows per request, so one read of a larger window silently drops its oldest postings.
-      const { data, error } = await readWindowInChunks((from, to) => rankWindowQuery(orgIds).range(from, to));
+      timing.open("window_fetch_ms");
+      const { data, error } = await readWindowInChunks((from, to) => rankWindowQuery(orgIds).range(from, to), { onRequest: () => timing.chunk() });
+      timing.close("window_fetch_ms");
       if (error) console.error("[jobs] could not read the ranked window:", error.message);
       return { result: { data: null }, rankRows: ((data ?? []) as unknown as RankRowRaw[]).map(toRankRow) };
     }
@@ -576,6 +583,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
       ? fetchPromotedJobs(supabase, { workTypes, seniorities, limit: PROMOTED_SLOTS })
       : Promise.resolve(null),
   ]);
+  timing.close("first_reads_wall_ms");
   const { data: jobsRaw } = jobsFetch.result;
   // undefined for every tab except isPaginatedRecent — see JobsFetchResult above.
   const recentPagination = jobsFetch.recentPagination;
@@ -652,9 +660,11 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
    * the real, unpaginated board — same rows this index has always been built
    * from for every other tab, just fetched with a lighter column list.
    */
+  timing.open("index_ms");
   const searchIndex = buildSuggestionIndex(
     recentPagination ? recentPagination.boardAggregateRows : usesRankWindow ? rankRows : matchingFilters,
   );
+  timing.close("index_ms");
 
   /*
    * Ranked server-side results when searching, the unsearched board
@@ -795,12 +805,18 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
    * `ranked` is the whole window. `pageRanked` is what this response draws: on a ranked tab without a search term, one page of 24 (Read B below loads its full
    * cards); everywhere else, all of it, as before.
    */
+  timing.open("score_ms");
   const { ranked, promotedPresent } = rankFeedWindow(resume, jobs, {
     tab,
     hasSearchTerm: !!q,
     freshnessWindowDays: JOB_FRESHNESS_WINDOW_DAYS,
     promotedIds: (promoted ?? []).map((p) => p.jobPostingId),
+    onScored: () => {
+      timing.close("score_ms");
+      timing.open("sort_ms");
+    },
   });
+  timing.close("sort_ms");
   const feedPage = isRankedPaged ? selectPage(ranked, Number(params.page ?? "1")) : null;
   const pageRanked = feedPage ? feedPage.items : ranked;
 
@@ -842,6 +858,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
    * THE SCAN IS NOT ONE OF THEM: `scanAndQueue` and the score-cache write happen in `after()`, so the pending count reports the state as of the PREVIOUS feed render.
    */
   const readBIds = feedPage ? pageReadIds(pageRanked.map((s) => s.job.id), promotedIds) : [];
+  timing.open("page_reads_wall_ms");
   const [{ data: autoApplySettings }, pendingQueue, readB, unpagedCounts] = await Promise.all([
     // Whether the toggle renders as on. Read here rather than taken from scanAndQueue's own copy, because the scan no longer runs on this path at all.
     supabase.from("auto_apply_settings").select("enabled").eq("user_id", user.id).maybeSingle(),
@@ -856,6 +873,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
 
   const cards: ScoredJob<FeedJobPosting>[] = feedPage ? attachFullRows(pageRanked, (readB?.data ?? []) as FeedJobPosting[]) : unpagedCards;
   const applicantCounts = feedPage ? await loadApplicantCounts(cards) : unpagedCounts;
+  timing.close("page_reads_wall_ms");
 
   const promotedSet = new Set(promotedIds);
   // job posting id -> campaign id, for the click-tracking wrapper (0128) —
@@ -920,7 +938,24 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
    * queue; that ambiguity is exactly what once hid Auto-Apply queueing
    * nothing while reporting itself enabled.
    */
+  timing.stamp("total_ms");
   after(async () => {
+    // TEMPORARY (FEED-LATENCY-1): first, and synchronous, so a later write that hangs cannot lose it.
+    if (usesRankWindow) {
+      timing.write(
+        {
+          tab,
+          hasSearch: !!q,
+          hasCountryFilter: !!country,
+          page: feedPage?.page ?? 1,
+          rowsRead: rankRows.length,
+          windowSize: jobs.length,
+          resumeSkillCount: resume.skills?.length ?? 0,
+          cardsRendered: cards.length,
+        },
+        { cards, searchIndex },
+      );
+    }
     await Promise.all([
       // The feed_view analytics row (FEED-PERF-2 F1). It used to be awaited on the response path with the page's reads, though nothing on this page reads it back. It writes with the service-role
       // client and the user id taken above, so it needs neither the request's cookies nor its session, and logCountryDefaultEvent catches and logs its own failures: it cannot throw here.
