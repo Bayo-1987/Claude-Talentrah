@@ -220,25 +220,18 @@ describe("persistScoresOrRetryStale in the refresh's insert-missing mode (plan (
 
 type Call = { op: string; args: unknown[] };
 
-/** A minimal PostgREST-shaped stub: records every statement and answers the three shapes floor-persist.ts uses. */
-function stubClient(opts: { stored?: string[]; protectedIds?: string[]; failProtected?: boolean }) {
+/** A minimal PostgREST-shaped stub: records every statement and answers the two shapes floor-persist.ts uses. */
+function stubClient(opts: { protectedIds?: string[]; failProtected?: boolean }) {
   const calls: Call[] = [];
   const deletedIdLists: string[][] = [];
-  const stored = opts.stored ?? [];
   const select = (table: string) => {
-    const state: { eqs: Record<string, unknown>; from: number; to: number } = { eqs: {}, from: 0, to: 0 };
     const builder: Record<string, unknown> = {};
-    builder.eq = (c: string, v: unknown) => {
-      state.eqs[c] = v;
-      return builder;
-    };
-    builder.order = () => builder;
-    builder.range = (from: number, to: number) => {
-      calls.push({ op: `select ${table}`, args: [from, to] });
-      if (table === "match_scores") return Promise.resolve({ data: stored.slice(from, to + 1).map((job_posting_id) => ({ job_posting_id })), error: null });
-      if (opts.failProtected) return Promise.resolve({ data: null, error: { message: "simulated outage" } });
-      const ids = table === "applications" ? opts.protectedIds ?? [] : [];
-      return Promise.resolve({ data: ids.slice(from, to + 1).map((job_posting_id) => ({ job_posting_id })), error: null });
+    builder.eq = () => builder;
+    builder.then = (ok: (value: unknown) => unknown) => {
+      calls.push({ op: `select ${table}`, args: [] });
+      if (opts.failProtected) return Promise.resolve(ok({ data: null, count: null, error: { message: "simulated outage" } }));
+      const ids = table === "applications" ? (opts.protectedIds ?? []) : [];
+      return Promise.resolve(ok({ data: ids.map((job_posting_id) => ({ job_posting_id })), count: ids.length, error: null }));
     };
     return builder;
   };
@@ -265,7 +258,7 @@ function stubClient(opts: { stored?: string[]; protectedIds?: string[]; failProt
 describe("A1: the delete is for just-re-scored pairs, in bounded id lists", () => {
   it("1,203 re-scored pairs with stored rows are deleted in statements of at most 500 ids, and every id exactly once", async () => {
     const ids = Array.from({ length: 1203 }, (_, i) => `job-${i}`);
-    const stub = stubClient({ stored: ids });
+    const stub = stubClient({});
     const result = await deleteRescoredBelowFloor(stub.client, "u1", ids);
     expect(result).toEqual({ ok: true, deleted: 1203 });
     expect(stub.deletedIdLists.length).toBeGreaterThan(1);
@@ -273,14 +266,16 @@ describe("A1: the delete is for just-re-scored pairs, in bounded id lists", () =
     expect(stub.deletedIdLists.flat().sort()).toEqual([...ids].sort());
   });
 
-  it("only pairs that have a stored row are deleted: the user's other rows are never named", async () => {
-    const stub = stubClient({ stored: ["a", "b", "c", "d"] });
+  // Part 1b (R3): the delete is by key, for exactly the pairs just re-scored; what is already stored is never read.
+  it("the delete names the re-scored pairs and reads nothing first", async () => {
+    const stub = stubClient({});
     await deleteRescoredBelowFloor(stub.client, "u1", ["b", "d", "never-stored"]);
-    expect(stub.deletedIdLists.flat().sort()).toEqual(["b", "d"]);
+    expect(stub.deletedIdLists.flat()).toEqual(["b", "d", "never-stored"]);
+    expect(stub.calls.map((c) => c.op)).toEqual(["delete match_scores"]);
   });
 
   it("nothing re-scored under the floor means no delete statement at all", async () => {
-    const stub = stubClient({ stored: ["a"] });
+    const stub = stubClient({});
     expect(await deleteRescoredBelowFloor(stub.client, "u1", [])).toEqual({ ok: true, deleted: 0 });
     expect(stub.calls).toEqual([]);
   });
@@ -299,11 +294,12 @@ describe("A1: the delete is for just-re-scored pairs, in bounded id lists", () =
 });
 
 describe("the protected set cannot be read: nothing is dropped (the safe direction)", () => {
-  it("every score is kept as before this change, and no delete is issued", async () => {
+  // Part 1b (A1, A2): nothing under the floor is written either, unless the pair is known to be protected.
+  it("nothing is dropped, and only the pairs at or above the floor are written", async () => {
     const stub = stubClient({ failProtected: true });
     const split = await splitByFloor(stub.client, "u1", [scored("a", 20), scored("b", 90)]);
     expect(split.drop).toEqual([]);
-    expect(split.keep.map((s) => s.job.id)).toEqual(["a", "b"]);
+    expect(split.keep.map((s) => s.job.id)).toEqual(["b"]);
   });
 
   it("when it CAN be read, only the protected under-floor pair survives alongside the at-floor ones", async () => {

@@ -158,6 +158,13 @@ const USER_CAP_WARN_FRACTION = 0.8;
  */
 const MAX_ELIGIBLE_POSTINGS = 20_000;
 
+/**
+ * The scored-through skip (0287) is OFF (MATCH-SCORES-FLOOR-1 part 1b). The eligible read above returns at most the API's row limit, newest
+ * first, so a posting can enter that window without any new stamp, and a current marker would then skip it for good. Every run gap-fills the
+ * whole window again. The table, the stamps and their triggers stay and are unused.
+ */
+const COVERAGE_SKIP_ENABLED: boolean = false;
+
 export type { ScorableJobPosting } from "./refresh-users";
 
 /**
@@ -498,11 +505,13 @@ export async function runMatchScoreRefreshJob(opts: MatchScoreRefreshOptions = {
     );
   }
 
-  const coverage = await buildCoverage(
-    admin,
-    (candidates ?? []).map((c) => ({ userId: c.user_id, resumeId: c.id, resumeStamp: c.content_changed_at })),
-    scoredThrough,
-  );
+  const coverage = COVERAGE_SKIP_ENABLED
+    ? await buildCoverage(
+        admin,
+        (candidates ?? []).map((c) => ({ userId: c.user_id, resumeId: c.id, resumeStamp: c.content_changed_at })),
+        scoredThrough,
+      )
+    : undefined;
 
   const run = await refreshUsers(
     {
