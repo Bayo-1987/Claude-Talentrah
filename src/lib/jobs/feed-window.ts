@@ -49,11 +49,12 @@ export const READ_A_MAX_CHUNKS = 10;
  */
 export async function readWindowInChunks<T>(
   fetchChunk: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
-  opts: { warn?: (message: string) => void } = {},
+  opts: { warn?: (message: string) => void; onRequest?: () => void } = {},
 ): Promise<{ data: T[] | null; error: { message: string } | null }> {
   const rows: T[] = [];
   for (let i = 0; i < READ_A_MAX_CHUNKS; i += 1) {
     const from = i * READ_A_CHUNK;
+    opts.onRequest?.();
     const { data, error } = await fetchChunk(from, from + READ_A_CHUNK - 1);
     if (error) return { data: null, error };
     const chunk = data ?? [];
@@ -86,6 +87,8 @@ export interface RankOptions {
   promotedIds: string[];
   /** Overrides RECOMMENDED_HARD_CAP (tests). */
   hardCap?: number;
+  /** Called between scoring and sorting, so the two can be timed apart (feed-timing.ts, temporary). */
+  onScored?: () => void;
 }
 
 export interface RankedWindow<J extends ScoringJob> {
@@ -97,6 +100,7 @@ export interface RankedWindow<J extends ScoringJob> {
 
 export function rankFeedWindow<J extends ScoringJob>(resume: StructuredResume, rows: J[], o: RankOptions): RankedWindow<J> {
   const ranked = scoreJobs(resume, rows);
+  o.onScored?.();
   sortFeedResults(ranked, o.tab, o.hasSearchTerm, o.freshnessWindowDays);
 
   const inWindow = new Set(ranked.map((s) => s.job.id));
