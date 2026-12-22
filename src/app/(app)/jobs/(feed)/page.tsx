@@ -532,9 +532,8 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
    * that fetch still has to run even when there's a term to search for. This
    * one runs alongside it, only when `q` is set, and its ranked result
    * becomes `jobs` in place of the old in-memory `searchJobs()` substring
-   * pass. `search.ts`'s `searchJobs` itself is untouched — it's still the
-   * oracle `search-suggestions.ts`'s typeahead counts are tested against,
-   * against the unsearched board, exactly as before.
+   * pass. `search.ts`'s `searchJobs` itself is untouched: the Saved tab still
+   * searches with it.
    *
    * `null`, not `undefined`, for an unset filter, and cast `as never` to get
    * past it — same convention `fetchPromotedJobs` uses calling `promoted_jobs`
@@ -661,8 +660,10 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
    * from for every other tab, just fetched with a lighter column list.
    */
   timing.open("index_ms");
+  const suggestionStats = { distinctValues: 0 };
   const searchIndex = buildSuggestionIndex(
     recentPagination ? recentPagination.boardAggregateRows : usesRankWindow ? rankRows : matchingFilters,
+    { onDistinctValues: (count) => (suggestionStats.distinctValues = count) },
   );
   timing.close("index_ms");
 
@@ -952,6 +953,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
           windowSize: jobs.length,
           resumeSkillCount: resume.skills?.length ?? 0,
           cardsRendered: cards.length,
+          distinctValues: suggestionStats.distinctValues,
         },
         { cards, searchIndex },
       );

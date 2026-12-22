@@ -1,8 +1,7 @@
 import type { Tables } from "@/lib/supabase/types";
-import { skillsOf } from "./skill-facet";
 
-// Pick, not the full row — haystack() below reads exactly these four fields
-// (skillsOf's own param is narrowed the same way, to structured_jd alone).
+// Pick, not the full row: the index reads the first three fields only
+// (structured_jd stays in the type because every caller's rows carry it).
 // Narrowed from a full-row Omit<> so the jobs feed's lightweight
 // board-aggregate query (jobs/page.tsx's boardAggregateQuery, added for
 // Recent-tab pagination) can build this index too, without fetching a full
@@ -34,22 +33,18 @@ type JobPosting = Pick<Tables<"job_postings">, "title" | "company_name" | "locat
  * route and a debounce becomes correct. INDEX_CAP_PER_KIND bounds the payload
  * until then rather than letting it grow silently.
  *
- * ── COUNTS ARE RESULT COUNTS, NOT FREQUENCIES ─────────────────────────────
+ * ── WHAT A COUNT IS ───────────────────────────────────────────────────────
  *
- * The obvious implementation counts how often a value appears. That number is
- * wrong the moment it is clicked, and the live data makes it wrong by a lot.
+ * A count is the number of postings whose OWN title, company or location part
+ * is the value, compared after lowercasing; a posting counts once for a value
+ * however often it repeats it.
  *
- * `location` holds semicolon-joined lists — "Jigawa, Nigeria; Kaduna,
- * Nigeria; Kano, Nigeria; …" is one real row. Splitting those into atomic
- * values is necessary (nobody wants a ninety-character suggestion that
- * matches one posting), but then "Lagos, Nigeria" occurs as its own value 21
- * times while `searchJobs` — a substring match over title + company +
- * location — actually returns 28, because "Remote, Lagos, Nigeria" and
- * "Lagos, Nigeria; Remote, Nigeria" contain it too.
- *
- * So each count is computed by running the same match `searchJobs` will run.
- * The number beside a suggestion is a promise about what clicking it does, and
- * this is the only way to keep it.
+ * It is NOT the number of results a search for the value returns, which can be
+ * larger: "Lagos, Nigeria" is also inside "Remote, Lagos, Nigeria", and a
+ * title can be inside a longer title. It used to be exactly the substring
+ * match, computed by scanning every posting once for every distinct value.
+ * That work grew with postings × values and took most of the feed's response
+ * time once the board reached thousands of rows (FEED-LATENCY-1).
  */
 
 export type SuggestionKind = "title" | "company" | "location";
@@ -57,7 +52,7 @@ export type SuggestionKind = "title" | "company" | "location";
 export interface Suggestion {
   kind: SuggestionKind;
   value: string;
-  /** How many postings `searchJobs` returns for this value. Not a frequency. */
+  /** Postings whose own field of this kind is the value (see WHAT A COUNT IS). */
   count: number;
 }
 
@@ -68,18 +63,9 @@ export interface Suggestion {
  */
 const INDEX_CAP_PER_KIND = 200;
 
-/** Must stay identical to searchJobs' haystack, or the counts stop being true. */
-function haystack(job: JobPosting): string {
-  return [job.title, job.company_name, job.location, ...skillsOf(job)]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-}
-
 /**
  * Locations arrive as "A; B; C" for roles open in several places. Split, since
- * the joined string is not a thing anyone would search for — and substring
- * matching means each part still finds the combined row.
+ * the joined string is not a thing anyone would search for.
  */
 function locationParts(location: string | null): string[] {
   if (!location) return [];
@@ -89,33 +75,42 @@ function locationParts(location: string | null): string[] {
     .filter(Boolean);
 }
 
-export function buildSuggestionIndex(jobs: JobPosting[]): Suggestion[] {
-  const haystacks = jobs.map(haystack);
+const KINDS: readonly SuggestionKind[] = ["title", "company", "location"];
 
-  const candidates: Record<SuggestionKind, Set<string>> = {
-    title: new Set(),
-    company: new Set(),
-    location: new Set(),
+export function buildSuggestionIndex(
+  jobs: JobPosting[],
+  opts: { onDistinctValues?: (count: number) => void } = {},
+): Suggestion[] {
+  /* Per kind: the values to list, as written, and how many postings carry each one, by its lowercased form. One pass over the postings. */
+  const values: Record<SuggestionKind, Set<string>> = { title: new Set(), company: new Set(), location: new Set() };
+  const postings: Record<SuggestionKind, Map<string, number>> = { title: new Map(), company: new Map(), location: new Map() };
+
+  const add = (kind: SuggestionKind, own: string[]) => {
+    const counted = new Set<string>();
+    for (const value of own) {
+      values[kind].add(value);
+      const key = value.toLowerCase();
+      if (counted.has(key)) continue;
+      counted.add(key);
+      postings[kind].set(key, (postings[kind].get(key) ?? 0) + 1);
+    }
   };
 
   for (const job of jobs) {
-    if (job.title?.trim()) candidates.title.add(job.title.trim());
-    if (job.company_name?.trim()) candidates.company.add(job.company_name.trim());
-    for (const part of locationParts(job.location)) candidates.location.add(part);
+    const title = job.title?.trim();
+    const company = job.company_name?.trim();
+    add("title", title ? [title] : []);
+    add("company", company ? [company] : []);
+    add("location", locationParts(job.location));
   }
 
+  opts.onDistinctValues?.(values.title.size + values.company.size + values.location.size);
+
   const out: Suggestion[] = [];
-  for (const kind of ["title", "company", "location"] as const) {
-    const scored: Suggestion[] = [];
-    for (const value of candidates[kind]) {
-      const needle = value.toLowerCase();
-      let count = 0;
-      for (const h of haystacks) if (h.includes(needle)) count++;
-      // Zero is unreachable — the value came from one of these rows — but a
-      // zero-count suggestion would be a dead end, so it never ships.
-      if (count > 0) scored.push({ kind, value, count });
-    }
-    scored.sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+  for (const kind of KINDS) {
+    const scored: Suggestion[] = [...values[kind]].map((value) => ({ kind, value, count: postings[kind].get(value.toLowerCase()) ?? 0 }));
+    // The order: more postings first, then alphabetical, then by character code, so it never depends on the order the rows arrived in.
+    scored.sort((a, b) => b.count - a.count || a.value.localeCompare(b.value) || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
     out.push(...scored.slice(0, INDEX_CAP_PER_KIND));
   }
   return out;

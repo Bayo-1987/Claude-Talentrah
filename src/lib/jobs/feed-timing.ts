@@ -23,6 +23,8 @@ export interface FeedTimingCounts {
   windowSize: number;
   resumeSkillCount: number;
   cardsRendered: number;
+  /** Distinct titles, companies and location parts in the suggestion index's input, before its per-kind cap. */
+  distinctValues: number;
 }
 
 export function startFeedTiming() {
@@ -88,6 +90,7 @@ export function startFeedTiming() {
           resume_skill_count: counts.resumeSkillCount,
           cards_rendered: counts.cardsRendered,
           cards_and_suggestions_json_bytes: bytes,
+          distinct_values: counts.distinctValues,
         };
         console.info(`[feed-timing] ${JSON.stringify(line)}`);
       } catch {
