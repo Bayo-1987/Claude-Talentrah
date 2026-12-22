@@ -1,6 +1,16 @@
 import { NextResponse } from "next/server";
 import { runMatchScoreRefreshJob } from "@/lib/matching/refresh-job";
 import { requireAdminSecret, requireCronSecret, internalError } from "@/lib/api/admin-auth";
+import { REFRESH_SELF_STOP_MS } from "@/lib/matching/post-ingest-refresh-limits";
+
+/**
+ * MATCH-SCORES-FLOOR-1: this route used to declare no maxDuration and pass the job no deadline, so a run that outlived the platform's limit would have
+ * been cut mid-user with nothing recorded. The first pass after 0287 evaluates every user once, which can be long, so the route now declares the
+ * same ceiling the ingest route does (a literal: Next reads segment config statically) and hands the job a self-stop at REFRESH_SELF_STOP_MS from
+ * its own start. The job stops on a user boundary and the scored-through marker is written per user, so the next run resumes where this one stopped.
+ * tests/matching/refresh-route-deadline.test.ts pins the literal against PLATFORM_CEILING_SECONDS.
+ */
+export const maxDuration = 300;
 
 /**
  * Trigger for the match-score refresh job (send-latency-2,
@@ -34,8 +44,9 @@ export async function POST(request: Request) {
 
 async function runAndRespond(trigger: "cron" | "manual") {
   let summary;
+  const startedAtMs = Date.now();
   try {
-    summary = await runMatchScoreRefreshJob();
+    summary = await runMatchScoreRefreshJob({ shouldStop: () => Date.now() - startedAtMs >= REFRESH_SELF_STOP_MS });
   } catch (err) {
     return internalError("match-score-refresh", err);
   }
@@ -43,7 +54,8 @@ async function runAndRespond(trigger: "cron" | "manual") {
   console.log(
     `[match-score-refresh] ${trigger} run: ok=${summary.ok} eligiblePostings=${summary.eligiblePostings} ` +
       `usersConsidered=${summary.usersConsidered} usersUpToDate=${summary.usersUpToDate} ` +
-      `usersRefreshed=${summary.usersRefreshed} postingsScored=${summary.postingsScored} failed=${summary.failed}`,
+      `usersRefreshed=${summary.usersRefreshed} postingsScored=${summary.postingsScored} failed=${summary.failed} ` +
+      `skippedByMarker=${summary.usersSkippedByMarker} markersSaved=${summary.markersSaved} complete=${summary.complete}`,
   );
 
   // A run whose eligible-board or candidate-user query itself failed

@@ -23,6 +23,54 @@ export interface ScorableJobPosting {
   structuredJd: unknown;
   seniority: SeniorityLevel | null;
   organizationId: string | null;
+  /**
+   * The later of the posting's `created_at` and `score_inputs_changed_at` (0287), as an ISO string: the last moment this posting became new, or
+   * changed in a way that can move a score or its eligibility. Compared with a user's `scoredThrough`. Absent (older callers, tests): the posting
+   * counts as newer than any marker, so it is always looked at.
+   */
+  stampedAt?: string;
+}
+
+/** What `match_score_coverage` holds for one user (0287). */
+export interface CoverageMarker {
+  scoredThrough: string;
+  resumeId: string;
+  resumeStamp: string;
+  scoringVersion: number;
+}
+
+/** One candidate user's base resume (id and content stamp, read with the candidate list) and their stored marker, if any. */
+export interface CandidateCoverage {
+  resumeId: string;
+  resumeStamp: string;
+  marker: CoverageMarker | null;
+}
+
+/**
+ * The scored-through marker, when the caller has one. Without it `refreshUsers` behaves exactly as it did before 0287: a pair is "missing" when
+ * it has no row. WITH it, a pair with no row is skipped when the user's marker is current and the posting has not become new or changed since
+ * `scoredThrough`: that is how a pair that scored under the floor (and so has no row) stays skipped.
+ */
+export interface CoverageOptions {
+  byUser: ReadonlyMap<string, CandidateCoverage>;
+  /** The code's `MATCH_COVERAGE_VERSION`. A marker written under any other value is not current. */
+  scoringVersion: number;
+  /** What this run evaluates through: its snapshot time, taken before the board was read, less the safety margin. */
+  scoredThrough: string;
+  /** Writes the user's marker. Called only after the user was fully evaluated. Returns false (and is logged by the caller) if it could not. */
+  saveMarker(userId: string, marker: CoverageMarker): Promise<boolean>;
+}
+
+const sameInstant = (a: string, b: string) => Date.parse(a) === Date.parse(b);
+
+/** A marker counts only if it was written for this scoring version, for this base resume, at this resume content. */
+export function isMarkerCurrent(marker: CoverageMarker | null, ctx: { resumeId: string; resumeStamp: string }, scoringVersion: number): marker is CoverageMarker {
+  return (
+    marker !== null &&
+    marker.scoringVersion === scoringVersion &&
+    marker.resumeId === ctx.resumeId &&
+    sameInstant(marker.resumeStamp, ctx.resumeStamp)
+  );
 }
 
 export interface RefreshUsersDeps {
@@ -42,6 +90,12 @@ export interface RefreshUsersResult {
   /** Distinct postings that gained a score for at least one user. */
   distinctPostingsScored: number;
   failed: number;
+  /** Users skipped without a single database read because their marker was current and no posting had become new or changed (0287). */
+  usersSkippedByMarker: number;
+  /** Markers written this run. */
+  markersSaved: number;
+  /** A marker that could not be written: the user is still scored correctly, and is simply evaluated again next run. */
+  markersFailed: number;
   errors: Array<{ userId: string; message: string }>;
   /** False only when `shouldStop` ended the run early. */
   complete: boolean;
@@ -52,7 +106,7 @@ export async function refreshUsers(
   deps: RefreshUsersDeps,
   eligible: ScorableJobPosting[],
   userIds: string[],
-  opts: { shouldStop?: () => boolean } = {},
+  opts: { shouldStop?: () => boolean; coverage?: CoverageOptions } = {},
 ): Promise<RefreshUsersResult> {
   const result: RefreshUsersResult = {
     usersUpToDate: 0,
@@ -60,6 +114,9 @@ export async function refreshUsers(
     postingsScored: 0,
     distinctPostingsScored: 0,
     failed: 0,
+    usersSkippedByMarker: 0,
+    markersSaved: 0,
+    markersFailed: 0,
     errors: [],
     complete: true,
     stoppedBy: null,
@@ -73,10 +130,39 @@ export async function refreshUsers(
       break;
     }
     try {
+      const coverage = opts.coverage;
+      const ctx = coverage?.byUser.get(userId);
+      const stamp = async () => {
+        if (!coverage || !ctx) return;
+        const saved = await coverage.saveMarker(userId, {
+          scoredThrough: coverage.scoredThrough,
+          resumeId: ctx.resumeId,
+          resumeStamp: ctx.resumeStamp,
+          scoringVersion: coverage.scoringVersion,
+        });
+        if (saved) result.markersSaved++;
+        else result.markersFailed++;
+      };
+
+      // THE MARKER (0287). A pair under the floor has no row, so "no row" alone can no longer mean "never scored". When this user's marker is
+      // current, only a posting that became new or changed since `scoredThrough` can need a look, and when there is none the user is skipped
+      // WITHOUT reading their stored ids or their resume.
+      let candidates = eligible;
+      if (coverage && ctx && isMarkerCurrent(ctx.marker, ctx, coverage.scoringVersion)) {
+        const since = Date.parse(ctx.marker.scoredThrough);
+        candidates = eligible.filter((p) => p.stampedAt === undefined || Date.parse(p.stampedAt) > since);
+        if (candidates.length === 0) {
+          result.usersUpToDate++;
+          result.usersSkippedByMarker++;
+          continue;
+        }
+      }
+
       // Cheap existence check BEFORE fetching this user's (potentially large) resume content: the common case is full coverage.
       const scoredIds = await deps.scoredPostingIds(userId);
-      const missing = eligible.filter((p) => !scoredIds.has(p.id));
+      const missing = candidates.filter((p) => !scoredIds.has(p.id));
       if (missing.length === 0) {
+        await stamp();
         result.usersUpToDate++;
         continue;
       }
@@ -103,6 +189,7 @@ export async function refreshUsers(
         result.errors.push({ userId, message: "could not persist scores (see server log)" });
         continue;
       }
+      await stamp();
       result.usersRefreshed++;
       result.postingsScored += written.persisted;
       for (const id of written.insertedIds ?? scored.map((s) => s.job.id)) touched.add(id);

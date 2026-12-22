@@ -4,6 +4,7 @@ import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { computeMatchScore } from "./score";
 import { prepareResumeSkills } from "./resume-skills";
 import { getMatchTier } from "@/lib/match-tier";
+import { deleteRescoredBelowFloor, splitByFloor } from "./floor-persist";
 import type { Database, Tables } from "@/lib/supabase/types";
 import type { StructuredResume } from "@/lib/resume/types";
 import type { MatchExplanation } from "./score";
@@ -11,7 +12,7 @@ import type { MatchExplanation } from "./score";
 // See skill-facet.ts's identical alias for why this is Omit, not the full row.
 // closed_at (0102) omitted too — the feed query these callers all consume
 // filters to status = 'open' and never selects it.
-type JobPosting = Omit<Tables<"job_postings">, "description_preview" | "search_vector" | "closing_date_source" | "closed_at" | "unlisted_at" | "superseded_by" | "superseded_at" | "banner_path" | "admin_review_decision" | "admin_review_note" | "admin_review_requested_at" | "admin_reviewed_at" | "admin_reviewed_by" | "claimed_by_organization_id" | "claimed_at" | "llm_enrichment_attempted_at" | "import_key" | "employer_closed_at" | "apply_link" | "apply_link_kind" | "apply_link_host">; // 0277: the career-site columns are never selected for scoring (type-only)
+type JobPosting = Omit<Tables<"job_postings">, "description_preview" | "search_vector" | "closing_date_source" | "closed_at" | "unlisted_at" | "superseded_by" | "superseded_at" | "score_inputs_changed_at" | "banner_path" | "admin_review_decision" | "admin_review_note" | "admin_review_requested_at" | "admin_reviewed_at" | "admin_reviewed_by" | "claimed_by_organization_id" | "claimed_at" | "llm_enrichment_attempted_at" | "import_key" | "employer_closed_at" | "apply_link" | "apply_link_kind" | "apply_link_host">; // 0277: the career-site columns are never selected for scoring (type-only)
 
 /**
  * What persistMatchScores actually needs to write one row — `job` only ever
@@ -132,19 +133,28 @@ export function scoreJobs<J extends ScoringJob>(resume: StructuredResume, jobs: 
 export async function persistMatchScores(userId: string, scored: ScoredJobLike[]): Promise<void> {
   if (scored.length === 0) return;
   const admin = createServiceRoleClient();
-  const { error } = await admin.from("match_scores").upsert(
-    scored.map((s) => ({
-      user_id: userId,
-      job_posting_id: s.job.id,
-      score: s.score,
-      tier: s.tier,
-      explanation: JSON.parse(JSON.stringify(s.explanation)),
-      computed_at: new Date().toISOString(),
-    })),
-    { onConflict: "user_id,job_posting_id" },
-  );
-  if (error) {
-    console.error(`[matching] could not persist ${scored.length} score(s) for ${userId}: ${error.message}`);
+  // MATCH-SCORES-FLOOR-1: a score under the floor is written only for a PROTECTED pair (an application or an Auto-Apply queue row exists), and an
+  // older row for an unprotected pair that has just fallen under the floor is deleted. See floor-persist.ts.
+  const { keep, drop } = await splitByFloor(admin, userId, scored);
+  if (keep.length > 0) {
+    const { error } = await admin.from("match_scores").upsert(
+      keep.map((s) => ({
+        user_id: userId,
+        job_posting_id: s.job.id,
+        score: s.score,
+        tier: s.tier,
+        explanation: JSON.parse(JSON.stringify(s.explanation)),
+        computed_at: new Date().toISOString(),
+      })),
+      { onConflict: "user_id,job_posting_id" },
+    );
+    if (error) {
+      console.error(`[matching] could not persist ${keep.length} score(s) for ${userId}: ${error.message}`);
+    }
+  }
+  if (drop.length > 0) {
+    // Errors are logged inside; there is no response left to fail here (see the note above).
+    await deleteRescoredBelowFloor(admin, userId, drop.map((s) => s.job.id), "matching");
   }
 }
 

@@ -610,6 +610,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
     | "search_vector"
     | "closed_at"
     | "unlisted_at"
+    | "score_inputs_changed_at"
     | "superseded_by"
     | "superseded_at"
     | "closing_date_source"

@@ -230,7 +230,9 @@ describe("persistScoresOrRetryStale — the FK-violation retry path itself, dete
   function scoredRow(jobPostingId: string): ScoredJobLike {
     return {
       job: { id: jobPostingId },
-      score: 42,
+      // At or above the floor (MATCH_SCORE_FLOOR, 60) on purpose: these tests are about the foreign-key retry mechanics, and a score under the
+      // floor is deliberately not written for an unprotected pair (tests/matching/match-scores-floor-writers.test.ts covers that rule).
+      score: 62,
       tier: "fair",
       explanation: { matchedSkills: ["sql"], missingSkills: [], seniorityAlignment: "unknown" },
     };
@@ -241,7 +243,7 @@ describe("persistScoresOrRetryStale — the FK-violation retry path itself, dete
     expect(result).toEqual({ persisted: 1, ok: true });
 
     const row = await matchScoreFor(user, posting);
-    expect(row?.score).toBe(42);
+    expect(row?.score).toBe(62);
   });
 
   it("retries with survivors and reports the partial count when one posting in the batch no longer exists", async () => {
@@ -260,7 +262,7 @@ describe("persistScoresOrRetryStale — the FK-violation retry path itself, dete
     });
 
     const survivorRow = await matchScoreFor(otherSeeker.id, posting);
-    expect(survivorRow?.score).toBe(42);
+    expect(survivorRow?.score).toBe(62);
     const staleRow = await matchScoreFor(otherSeeker.id, deletedPostingId);
     expect(staleRow, "the stale posting must never end up with a row — it doesn't exist to reference").toBeNull();
   });
@@ -300,7 +302,7 @@ describe("persistScoresOrRetryStale — the FK-violation retry path itself, dete
     expect(result.persisted, "only the pair that had no row was inserted, so only it is counted").toBe(1);
     expect(result.insertedIds).toEqual([second]);
     expect((await matchScoreFor(writerSeeker.id, posting))?.score, "the row the other writer inserted must not be overwritten").toBe(1);
-    expect((await matchScoreFor(writerSeeker.id, second))?.score).toBe(42);
+    expect((await matchScoreFor(writerSeeker.id, second))?.score).toBe(62);
   });
 
   it("insert-missing keeps the FK-violation recovery: the survivors are inserted and counted, the stale posting never gets a row", async () => {
@@ -324,7 +326,7 @@ describe("persistScoresOrRetryStale — the FK-violation retry path itself, dete
     });
     const result = await persistScoresOrRetryStale(admin, overwriteSeeker.id, [scoredRow(posting)]);
     expect(result).toEqual({ persisted: 1, ok: true });
-    expect((await matchScoreFor(overwriteSeeker.id, posting))?.score).toBe(42);
+    expect((await matchScoreFor(overwriteSeeker.id, posting))?.score).toBe(62);
   });
 });
 

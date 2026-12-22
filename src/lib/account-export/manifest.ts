@@ -191,7 +191,7 @@ export const EXPORT_MANIFEST: readonly ExportTable[] = [
     party: { referrer_id: { role: "the person who referred" }, referred_user_id: { role: "the person who was referred" } },
   }),
   table("resume_builder_start_events", { owner: ["user_id"], include: "created_at event_type id resume_id start_state user_id" }),
-  table("resumes", { owner: ["user_id"], include: "created_at id is_base parse_confidence source structured_content tailored_for_job_id template_id title updated_at user_id" }),
+  table("resumes", { owner: ["user_id"], include: "created_at id is_base parse_confidence source structured_content tailored_for_job_id template_id title updated_at user_id", internal: { content_changed_at: "refresh bookkeeping stamp (0287), set by a trigger; not the person's content" } }),
   table("scholarship_saves", { owner: ["user_id"], include: "created_at deadline_reminder_sent_at id notes outcome_note scholarship_id status updated_at user_id" }),
   table("talent_directory_boosts", { owner: ["user_id"], include: "boosted_until credit_ledger_id days decided_at id requested_at status user_id" }),
   table("talent_directory_contact_requests", {
@@ -252,6 +252,7 @@ export const EXCLUDED_TABLES: Record<string, string> = {
   push_subscriptions: "the person's browser push devices (0265): the endpoint and keys are credentials and are never exported; export decision tracked in DATA-EXPORT-NOTIF-1",
   verification_marks: "the person's dated verification marks (0266): written only by the server, readable by the person under the owner policy meanwhile; whether the export carries them is not decided here and is tracked in DATA-EXPORT-MARKS-1",
   test_user_pool: "test infrastructure, absent from a real account",
+  match_score_coverage: "refresh bookkeeping (0287): how far the match-score job has evaluated for the person; derived, no content of the person's",
   blog_posts: "a post's author is staff",
   "auth.*": "the auth schema: sessions, identities and factors are not exported",
 };

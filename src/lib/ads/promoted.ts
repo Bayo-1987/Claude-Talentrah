@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/types";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { isQaUserId } from "@/lib/profile/qa-account-server";
+import { MATCH_SCORE_FLOOR } from "@/lib/match-tier";
 
 /**
  * The seeker side of ad campaigns: which jobs are promoted for this person,
@@ -35,7 +36,7 @@ export const PROMOTED_SLOTS = 2;
  * Passed explicitly rather than relying on `promoted_jobs`' default, so the
  * reason lives next to the number instead of in a migration.
  */
-export const PROMOTED_MIN_SCORE = 60;
+export const PROMOTED_MIN_SCORE = MATCH_SCORE_FLOOR;
 
 /**
  * Promoted jobs for the CURRENT session's user.
