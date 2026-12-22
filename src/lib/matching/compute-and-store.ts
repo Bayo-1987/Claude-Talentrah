@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { computeMatchScore } from "./score";
@@ -63,6 +64,9 @@ export interface ScoredJob<J extends ScoringJob = JobPosting> extends ScoredJobL
  * keeping the read path on the user's session means RLS still decides which
  * postings they can be scored against (0027's verification gate, for one).
  * Only the write is elevated.
+ *
+ * THE WRITE IS NOT AWAITED (MATCH-SCORES-FLOOR-1 part 1b): the job page renders from the scores returned here, and the cache write, with the
+ * floor's reads and deletes, runs in `after()`. So this can only be called while a request is being served.
  */
 export async function computeAndStoreMatchScores(
   supabase: SupabaseClient<Database>,
@@ -71,7 +75,7 @@ export async function computeAndStoreMatchScores(
   jobs: JobPosting[],
 ): Promise<ScoredJob[]> {
   const scored = scoreJobs(resume, jobs);
-  await persistMatchScores(userId, scored);
+  after(() => persistMatchScores(userId, scored));
   return scored;
 }
 
@@ -110,6 +114,14 @@ export function scoreJobs<J extends ScoringJob>(resume: StructuredResume, jobs: 
   });
 }
 
+/** What one cache write did. A failure is counted here and logged, never thrown. */
+export interface PersistResult {
+  written: number;
+  writeFailed: number;
+  deleted: number;
+  deleteFailed: boolean;
+}
+
 /**
  * Writes the cache. The elevated half — see the note on
  * `computeAndStoreMatchScores` above for why the write uses the service role
@@ -126,36 +138,47 @@ export function scoreJobs<J extends ScoringJob>(resume: StructuredResume, jobs: 
  * request sees the previous visit's values; `/jobs` documents the two
  * places that applies (the promoted-slot join and the pending-queue count).
  *
- * Errors are logged, not thrown. In `after()` there is no response left to
- * fail, and an unhandled rejection there would be a crash report for a
- * cache miss.
+ * Errors are logged and counted in the result, not thrown. In `after()` there
+ * is no response left to fail, and an unhandled rejection there would be a
+ * crash report for a cache miss.
  */
-export async function persistMatchScores(userId: string, scored: ScoredJobLike[]): Promise<void> {
-  if (scored.length === 0) return;
+export async function persistMatchScores(userId: string, scored: ScoredJobLike[]): Promise<PersistResult> {
+  const result: PersistResult = { written: 0, writeFailed: 0, deleted: 0, deleteFailed: false };
+  if (scored.length === 0) return result;
   const admin = createServiceRoleClient();
   // MATCH-SCORES-FLOOR-1: a score under the floor is written only for a PROTECTED pair (an application or an Auto-Apply queue row exists), and an
   // older row for an unprotected pair that has just fallen under the floor is deleted. See floor-persist.ts.
   const { keep, drop } = await splitByFloor(admin, userId, scored);
   if (keep.length > 0) {
-    const { error } = await admin.from("match_scores").upsert(
-      keep.map((s) => ({
-        user_id: userId,
-        job_posting_id: s.job.id,
-        score: s.score,
-        tier: s.tier,
-        explanation: JSON.parse(JSON.stringify(s.explanation)),
-        computed_at: new Date().toISOString(),
-      })),
-      { onConflict: "user_id,job_posting_id" },
-    );
-    if (error) {
-      console.error(`[matching] could not persist ${keep.length} score(s) for ${userId}: ${error.message}`);
+    const failed = (message: string) => {
+      console.error(`[matching] could not persist ${keep.length} score(s) for ${userId}: ${message}`);
+      result.writeFailed = keep.length;
+    };
+    try {
+      const { error } = await admin.from("match_scores").upsert(
+        keep.map((s) => ({
+          user_id: userId,
+          job_posting_id: s.job.id,
+          score: s.score,
+          tier: s.tier,
+          explanation: JSON.parse(JSON.stringify(s.explanation)),
+          computed_at: new Date().toISOString(),
+        })),
+        { onConflict: "user_id,job_posting_id" },
+      );
+      if (error) failed(error.message);
+      else result.written = keep.length;
+    } catch (err) {
+      failed(err instanceof Error ? err.message : String(err));
     }
   }
   if (drop.length > 0) {
     // Errors are logged inside; there is no response left to fail here (see the note above).
-    await deleteRescoredBelowFloor(admin, userId, drop.map((s) => s.job.id), "matching");
+    const cleared = await deleteRescoredBelowFloor(admin, userId, drop.map((s) => s.job.id), "matching");
+    result.deleted = cleared.deleted;
+    result.deleteFailed = !cleared.ok;
   }
+  return result;
 }
 
 /**
