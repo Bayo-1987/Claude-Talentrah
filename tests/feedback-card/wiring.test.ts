@@ -69,3 +69,10 @@ describe("where the card is mounted", () => {
     expect(layout.indexOf("<FeedbackCardLazy")).toBeGreaterThan(layout.indexOf("if (!session)"));
   });
 });
+
+describe("the first-apply question", () => {
+  it("is asked for seekers only: not organisation members, and not in the employer layout", () => {
+    expect(read("src/components/app-shell/app-shell.tsx")).toMatch(/<FeedbackCardLazy[^>]*askApply=\{!isMember\}/);
+    expect(read("src/app/employer/layout.tsx")).not.toContain("askApply={");
+  });
+});

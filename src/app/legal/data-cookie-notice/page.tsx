@@ -108,9 +108,10 @@ export default function DataCookieNoticePage() {
         </li>
         <li>
           <strong>talentrah:feedback-card</strong> — for the short feedback
-          card: the first few days you visited and when the card may next
-          appear. The full name of each note also carries your account&apos;s
-          ID, so two people sharing a browser are kept apart.
+          card: the first few days you visited, when the card may next appear
+          and, after a first job application, that you have applied. The full
+          name of each note also carries your account&apos;s ID, so two people
+          sharing a browser are kept apart.
         </li>
       </ul>
 

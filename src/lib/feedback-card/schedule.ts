@@ -3,7 +3,7 @@
  * sharing a browser never inherit each other's state. Every read and write is guarded: with storage blocked nothing throws, and the card never opens by itself,
  * because it could not remember having done so and would open on every page.
  *
- *   - it opens on the third distinct visit day;
+ *   - it opens on the third distinct visit day, or after a first apply (first-apply.ts), whichever comes first;
  *   - once shown, ✕'d or answered, not again for 30 days;
  *   - "Not now" lets it come back after 14.
  */
@@ -16,7 +16,7 @@ export type CardStorage = Pick<Storage, "getItem" | "setItem">;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Named in the Data & Cookie Notice. Every key is this, then the user's id, then what it holds. */
 export const FEEDBACK_CARD_STORAGE = "talentrah:feedback-card";
-type StoredName = "visit-days" | "next-at";
+type StoredName = "visit-days" | "next-at" | "applied";
 export const storageKey = (userId: string, name: StoredName) => `${FEEDBACK_CARD_STORAGE}:${userId}:${name}`;
 
 function read(storage: CardStorage | null, key: string): string | null {
@@ -58,6 +58,15 @@ export function recordVisit(storage: CardStorage | null, userId: string, now: Da
 
 export function visitDaysReached(storage: CardStorage | null, userId: string): boolean {
   return visitDays(storage, userId).length >= VISIT_DAYS_NEEDED;
+}
+
+/** The server has said this person applied. Kept so it is asked once, and so the card can wait for a page that shows it. */
+export function recordApply(storage: CardStorage | null, userId: string): void {
+  write(storage, userId, "applied", "1");
+}
+
+export function applyRecorded(storage: CardStorage | null, userId: string): boolean {
+  return read(storage, storageKey(userId, "applied")) === "1";
 }
 
 /** Whether the cap and the snooze allow the card to open by itself now. False when storage cannot be read. */

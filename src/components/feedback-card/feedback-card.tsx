@@ -1,23 +1,28 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { isPhoneWidth } from "@/lib/farah/launcher-rules";
 import { submitFeedbackCardAction } from "@/lib/feedback-card/actions";
+import { checkFirstApplyAction } from "@/lib/feedback-card/first-apply";
 import { feedbackCardAllowedFor } from "@/lib/feedback-card/routes";
-import { canAutoOpen, markAnswered, markShown, recordVisit, snooze, visitDaysReached, type CardStorage } from "@/lib/feedback-card/schedule";
+import { applyRecorded, canAutoOpen, markAnswered, markShown, recordApply, recordVisit, snooze, visitDaysReached, type CardStorage } from "@/lib/feedback-card/schedule";
 import type { FeedbackCardResult } from "@/lib/feedback-card/types";
 import { FeedbackCardView } from "./feedback-card-view";
 
 /**
  * The feedback card's behaviour (FEEDBACK-WIDGET-1). Mounted once per signed-in shell (through feedback-card-lazy.tsx), only when the `feedback_card` flag is on.
  *
- * It opens by itself on the third distinct visit day (schedule.ts), never on a page in routes.ts's deny list, and can be opened at any time with the small button.
+ * It opens by itself on the third distinct visit day or after a job seeker's first apply, whichever comes first (schedule.ts), never on a page in routes.ts's deny
+ * list, and can be opened at any time with the small button. The apply is not reported by any apply button: the card asks the server (first-apply.ts) after each page,
+ * until the answer is yes. An apply that leaves the person on the same page is therefore picked up on their next one.
  * ✕, "Not now" and the schedule: closing a card that opened by itself counts ("Not now" brings it back sooner); closing one you opened yourself changes nothing.
  */
 export interface FeedbackCardProps {
   userId: string;
   layout: "seeker" | "employer";
+  /** Job seekers only: whether to ask if they have applied. */
+  askApply?: boolean;
 }
 
 const ERRORS: Record<Extract<FeedbackCardResult, { ok: false }>["reason"], string> = {
@@ -34,7 +39,7 @@ function browserStorage(): CardStorage | null {
   }
 }
 
-export function FeedbackCard({ userId, layout }: FeedbackCardProps) {
+export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardProps) {
   const pathname = usePathname();
   const allowed = feedbackCardAllowedFor(pathname);
   const [openedBy, setOpenedBy] = useState<"schedule" | "person" | null>(null);
@@ -43,14 +48,43 @@ export function FeedbackCard({ userId, layout }: FeedbackCardProps) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const sending = useRef(false);
+  const asking = useRef(false);
+  // For an answer that arrives later: the page the person is on by then, and whether they have opened the card themselves.
+  const latest = useRef({ pathname, open: false });
+
+  useEffect(() => {
+    latest.current = { pathname, open: openedBy !== null };
+  }, [pathname, openedBy]);
+
+  /** Opens it for the schedule, if the page allows one and the cap does. Remembered BEFORE it opens: a card that could not record that it was shown would be shown on every page. */
+  function openBySchedule(path: string) {
+    const storage = browserStorage();
+    const now = Date.now();
+    if (latest.current.open || !feedbackCardAllowedFor(path)) return;
+    if (canAutoOpen(storage, userId, now) && markShown(storage, userId, now)) queueMicrotask(() => setOpenedBy("schedule"));
+  }
 
   useEffect(() => {
     const storage = browserStorage();
-    const now = new Date();
-    recordVisit(storage, userId, now);
-    if (!allowed || openedBy !== null) return;
-    // Remembered BEFORE it opens: a card that could not record that it was shown would be shown on every page.
-    if (visitDaysReached(storage, userId) && canAutoOpen(storage, userId, now.getTime()) && markShown(storage, userId, now.getTime())) queueMicrotask(() => setOpenedBy("schedule"));
+    recordVisit(storage, userId, new Date());
+    if (visitDaysReached(storage, userId) || applyRecorded(storage, userId)) {
+      openBySchedule(pathname);
+      return;
+    }
+    if (!askApply || asking.current || !canAutoOpen(storage, userId, Date.now())) return;
+    asking.current = true;
+    startTransition(async () => {
+      try {
+        if ((await checkFirstApplyAction()).applied) {
+          recordApply(browserStorage(), userId);
+          openBySchedule(latest.current.pathname);
+        }
+      } catch {
+        // Nothing to tell the person: it is asked again on their next page.
+      } finally {
+        asking.current = false;
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- decided once per page: opening or closing the card must not decide again.
   }, [pathname, userId]);
 

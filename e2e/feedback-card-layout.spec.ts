@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { admin, expect, test } from "./fixtures/authed";
+import { admin, expect, seedBaseResume, test } from "./fixtures/authed";
 
 const FLAG = "feedback_card";
 let before = false;
@@ -115,5 +115,34 @@ test("the flag off: nothing at all", async ({ authedPage: page }) => {
     await expect(page.getByTestId("feedback-card")).toHaveCount(0);
   } finally {
     await setFlag(true);
+  }
+});
+
+test("first apply: nothing on the job's own page, then the card opens on the next page", async ({ authedPage: page, testUser }) => {
+  await seedBaseResume(testUser.id);
+  const { data: org, error: orgError } = await admin.from("organizations").insert({ name: `Feedbackcard ${randomUUID().slice(0, 8)}`, created_by: testUser.id, verified: true }).select("id").single();
+  if (orgError) throw new Error(`org fixture: ${orgError.message}`);
+  const { data: job, error } = await admin
+    .from("job_postings")
+    .insert({ source_type: "internal", organization_id: org.id, company_name: "Feedbackcard", title: `E2E apply ${randomUUID().slice(0, 8)}`, description: "Fixture posting.", structured_jd: {}, status: "open", posted_at: new Date().toISOString(), dedup_fingerprint: randomUUID() })
+    .select("id")
+    .single();
+  if (error) throw new Error(`job fixture: ${error.message}`);
+  try {
+    await page.addInitScript(() => localStorage.setItem("talentrah-cookie-consent", "accepted"));
+    await page.setViewportSize({ width: 1360, height: 800 });
+    await page.goto(`/jobs/${job.id}`);
+    await page.getByRole("button", { name: "Apply", exact: true }).first().click();
+    await expect(page.getByRole("button", { name: "Applied" }).or(page.getByText("Applied", { exact: true })).first()).toBeVisible();
+    await expect(page.getByTestId("feedback-card")).toHaveCount(0);
+    await page.getByRole("link", { name: "Job Tracker" }).first().click();
+    await expect(page.getByTestId("feedback-card")).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId("feedback-launcher")).toBeVisible();
+    await expect(page.getByTestId("feedback-card")).toHaveCount(0);
+  } finally {
+    await admin.from("applications").delete().eq("job_posting_id", job.id);
+    await admin.from("job_postings").delete().eq("id", job.id);
+    await admin.from("organizations").delete().eq("id", org.id);
   }
 });
