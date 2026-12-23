@@ -19,7 +19,7 @@ export default function DataCookieNoticePage() {
     <LegalPage
       eyebrow="Legal"
       title="Data & Cookie Notice"
-      lastUpdated="October 27, 2026"
+      lastUpdated="December 23, 2026"
     >
       <p>
         This notice explains, in plain terms, the technical side of how
@@ -105,6 +105,13 @@ export default function DataCookieNoticePage() {
           employers posting a job: the banner picture and any exercise files
           you picked are held in your browser until the job is posted, when
           they are uploaded with the job and removed from your browser.
+        </li>
+        <li>
+          <strong>talentrah:feedback-card</strong> — for the short feedback
+          card: the first few days you visited, when the card may next appear
+          and, after a first job application, that you have applied. The full
+          name of each note also carries your account&apos;s ID, so two people
+          sharing a browser are kept apart.
         </li>
       </ul>
 

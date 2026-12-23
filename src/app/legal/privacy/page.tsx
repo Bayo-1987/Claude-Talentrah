@@ -24,7 +24,7 @@ export const metadata: Metadata = pageMetadata({
  */
 export default function PrivacyPolicyPage() {
   return (
-    <LegalPage eyebrow="Legal" title="Privacy Policy" lastUpdated="October 3, 2026">
+    <LegalPage eyebrow="Legal" title="Privacy Policy" lastUpdated="December 23, 2026">
       <p>
         This Privacy Policy explains what personal data Talentrah (&quot;Talentrah,&quot;
         &quot;we,&quot; &quot;us&quot;) collects when you use our website and app, why we collect
@@ -61,6 +61,13 @@ export default function PrivacyPolicyPage() {
           successful payment, not your card details.
         </li>
       </ul>
+
+      <p>
+        <strong>Product feedback.</strong> If you answer the short feedback card in the app, we store your rating, your optional comment, the page you were on,
+        your account type (job seeker or employer), your plan, and whether you used a phone or a computer, together with your account. We use it only to
+        improve Talentrah, and only Talentrah administrators can read it. Please don&apos;t include sensitive personal details in your comment. It is deleted
+        when you delete your account.
+      </p>
 
       <h2>Signing in with Google</h2>
       <p>

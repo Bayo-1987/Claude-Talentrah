@@ -3,7 +3,7 @@
  *
  * The notice once said Talentrah saves "two small notes" in the browser; the remembered sign-in email (src/lib/auth/remembered-email.ts) made that false. This test reads src, finds EVERY client
  * storage write (localStorage / sessionStorage `setItem(key, ...)`, `indexedDB.open(name, ...)`, and any assignment to `document.cookie`), resolves each key to the string the code spells (through
- * `const` and `export const` constants and one level of alias, across files), and fails when that key does not appear in the notice's visible text. A new `setItem` anywhere in src therefore fails
+ * `const` and `export const` constants and one level of alias, across files; a per-user key written as `${PREFIX}:...` resolves to the constant PREFIX), and fails when that key does not appear in the notice's visible text. A new `setItem` anywhere in src therefore fails
  * until the notice names it; a key the scan cannot resolve also fails (an unresolvable key is a key nobody checked).
  *
  * Out of scope on purpose: the server-set sign-in cookies (set by Supabase on the server, `src/lib/supabase/server.ts`, already listed in the notice), and reads (`getItem`).
@@ -50,6 +50,11 @@ function exportedLiterals(files: SourceFile[]): Map<string, string> {
   return out;
 }
 
+/** A per-user key: a template that STARTS with a named constant, then ":" and the rest. Its constant start is what the notice has to name. */
+const PREFIXED_TEMPLATE = /^`\$\{([A-Za-z_$][\w$]*)\}:[^`]*`$/;
+/** The constant start must itself say something: a bare "talentrah" would be "named" by almost any sentence. */
+const DISTINCT_PREFIX = /^talentrah[.:-].{3,}/;
+
 /** A name used as a key, resolved in the file that uses it first (two files may both call theirs STORAGE_KEY), then through the exported constants an import can reach, following aliases. */
 function resolveName(name: string, local: ReturnType<typeof constantsOf>, exported: Map<string, string>): string | undefined {
   let current = name;
@@ -76,7 +81,9 @@ export function findWrittenKeys(files: SourceFile[]): { keys: Map<string, string
     for (const m of code.matchAll(/\bindexedDB\s*\.\s*open\s*\(\s*([^,)]+?)\s*[,)]/g)) args.push(m[1]);
     for (const arg of args) {
       const literal = /^(?:"([^"]*)"|'([^']*)')$/.exec(arg);
-      const resolved = literal ? (literal[1] ?? literal[2]) : resolveName(arg, local, exported);
+      const templated = PREFIXED_TEMPLATE.exec(arg);
+      const prefix = templated ? resolveName(templated[1], local, exported) : undefined;
+      const resolved = literal ? (literal[1] ?? literal[2]) : templated ? (prefix && DISTINCT_PREFIX.test(prefix) ? prefix : undefined) : resolveName(arg, local, exported);
       if (resolved === undefined) unresolved.push(`${file}: ${arg}`);
       else note(resolved, file);
     }
@@ -97,6 +104,17 @@ describe("the scan can say yes (controls on synthetic sources)", () => {
     expect([...keys.keys()].sort()).toEqual(["talentrah-db", "talentrah.a", "talentrah.b"]);
     expect(unresolved.some((u) => u.includes("computeKey("))).toBe(true);
     expect(unresolved.some((u) => u.includes("document.cookie"))).toBe(true);
+  });
+});
+
+describe("a per-user key is read by its constant start", () => {
+  const file = (text: string): SourceFile => ({ file: "synthetic.ts", text });
+  it("resolves to the prefix; a template with no constant start, or one that says too little, stays unresolved", () => {
+    const { keys, unresolved } = findWrittenKeys([
+      file('const P = "talentrah:card"; const BARE = "talentrah"; localStorage.setItem(`${P}:${userId}:next-at`, "1"); localStorage.setItem(`${userId}:next-at`, "2"); localStorage.setItem(`talentrah:${userId}`, "3"); localStorage.setItem(`${BARE}:${userId}`, "4");'),
+    ]);
+    expect([...keys.keys()]).toEqual(["talentrah:card"]);
+    expect(unresolved).toHaveLength(3);
   });
 });
 

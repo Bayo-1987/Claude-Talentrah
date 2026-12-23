@@ -1957,6 +1957,50 @@ export type Database = {
           },
         ]
       }
+      feedback_card_responses: {
+        Row: {
+          comment: string | null
+          created_at: string
+          device_class: string
+          id: string
+          plan: string
+          rating: number
+          role: string
+          route: string
+          user_id: string
+        }
+        Insert: {
+          comment?: string | null
+          created_at?: string
+          device_class: string
+          id?: string
+          plan: string
+          rating: number
+          role: string
+          route: string
+          user_id: string
+        }
+        Update: {
+          comment?: string | null
+          created_at?: string
+          device_class?: string
+          id?: string
+          plan?: string
+          rating?: number
+          role?: string
+          route?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feedback_card_responses_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       interview_bookings: {
         Row: {
           application_id: string

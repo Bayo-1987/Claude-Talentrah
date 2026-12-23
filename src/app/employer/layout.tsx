@@ -4,6 +4,8 @@ import { orgInitials as orgInitialsOf } from "@/lib/employer/org-initials";
 import { accountInitials, fullVisibleName } from "@/lib/profile/name";
 import { EmployerMasthead } from "@/components/employer/employer-masthead";
 import { EmployerInstallStrip } from "@/components/employer/employer-install-strip";
+import { FeedbackCardLazy } from "@/components/feedback-card/feedback-card-lazy";
+import { feedbackCardEnabled } from "@/lib/feedback-card/enabled";
 
 /**
  * Separate shell from the seeker app: CLAUDE.md's IA gives employers their own
@@ -36,7 +38,7 @@ export default async function EmployerLayout({ children }: { children: React.Rea
   // Not requireEmployer(): /employer/onboarding lives under this layout and is
   // exactly where someone with no organisation belongs, so a redirect here
   // would loop.
-  const context = await getEmployerContext();
+  const [context, feedbackCardOn] = await Promise.all([getEmployerContext(), feedbackCardEnabled()]);
   const orgName = context?.organization.name ?? "";
   // See lib/employer/org-initials.ts: null when there is no name, so the
   // masthead omits the badge rather than filling it with a placeholder.
@@ -53,7 +55,8 @@ export default async function EmployerLayout({ children }: { children: React.Rea
         canSwitchToSeeker
       />
       {/* print: the applicant resume page prints through here, and its own margin is ResumePrintSurface's. */}
-      <div className="mx-auto w-full max-w-[1120px] px-10 py-8 print:max-w-none print:p-0">{children}</div>
+      {/* The extra room under the last thing is for the feedback card's small button, only while the card is switched on. */}
+      <div className={`mx-auto w-full max-w-[1120px] px-10 py-8 print:max-w-none print:p-0${feedbackCardOn ? " pb-24" : ""}`}>{children}</div>
       {/* The install-to-home-screen strip, as in the seeker shell: signed-in branch only (never the signed-out return above, so not the public /employer page), a fixed bar
           on the bottom edge, last in DOM order so the skip link stays the first Tab stop; nothing under PWA_KILL=1. Hidden in print, like the rest of the shell's chrome.
           THE WRAPPER is why the bar stands on the bottom edge on a phone. (Since the Farah launcher replaced the bottom bar the shared strip stands on the bottom edge everywhere, so this is now belt and braces.) It used to be raised 58.5px below 760px to stand above the SEEKER shell's Farah tab, whose own
@@ -63,6 +66,7 @@ export default async function EmployerLayout({ children }: { children: React.Rea
       <div className="[&_[data-testid=install-strip]]:bottom-0 [&_[data-testid=install-strip]]:pb-[calc(0.25rem+env(safe-area-inset-bottom))]">
         <EmployerInstallStrip />
       </div>
+      <FeedbackCardLazy enabled={feedbackCardOn} userId={session.user.id} layout="employer" />
     </div>
   );
 }

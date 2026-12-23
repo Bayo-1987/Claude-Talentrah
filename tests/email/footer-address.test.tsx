@@ -100,9 +100,17 @@ describe("one place", () => {
   });
 
   it("the privacy page changes in ONE sentence (the registered name), and every other character of its text is as it was", () => {
-    const text = plain(renderToStaticMarkup(createElement(PrivacyPolicyPage as never)));
+    // FEEDBACK-WIDGET-1 added one owner-approved paragraph ("Product feedback."; its wording is pinned in tests/feedback-card/wiring.test.ts). It is cut out whole, so the hash below is still the original one.
+    const rendered = renderToStaticMarkup(createElement(PrivacyPolicyPage as never));
+    const html = rendered.replace(/<p><strong>Product feedback\.<\/strong>[\s\S]*?<\/p>/, "");
+    expect(html).not.toBe(rendered);
+    const text = plain(html);
     expect(text).toContain("Talentrah is built and operated by Zimcrest Technologies, JF4, Sky Memorial Complex, Zone 5, Wuse, Abuja, Nigeria. Information we collect");
-    const rest = text.replace("Talentrah is built and operated by Zimcrest Technologies, JF4, Sky Memorial Complex, Zone 5, Wuse, Abuja, Nigeria.", "");
+    // The "Last updated" date moved with that paragraph. The old date is put back for the hash, and for nothing else.
+    expect(count(text, "Last updated December 23, 2026")).toBe(1);
+    const rest = text
+      .replace("Last updated December 23, 2026", "Last updated October 3, 2026")
+      .replace("Talentrah is built and operated by Zimcrest Technologies, JF4, Sky Memorial Complex, Zone 5, Wuse, Abuja, Nigeria.", "");
     expect(rest).not.toBe(text);
     // Pinned from the page as it was before the name change, with that one sentence cut out.
     expect(createHash("sha256").update(rest).digest("hex")).toBe("b1405bc1e60962fe88636b1804b736ebea9dca5ce9b48fbeae1e01c812c860fa");

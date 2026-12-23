@@ -33,6 +33,8 @@ export const FLAG_DESCRIPTIONS = {
   admin_email: "Lets staff use the email channel for admin messages, within the daily and monthly email limits; with it off no admin email goes out.",
   // src/lib/admin/messages/service.ts, src/app/admin/(protected)/messages/actions.ts
   admin_messaging_self_approve: "Lets one staff member send an admin announcement to up to 100 people without a second approver, typing SEND first for more than 50; promotions and larger audiences still need a second approver.",
+  // src/components/app-shell/app-shell.tsx, src/app/employer/layout.tsx, src/lib/feedback-card/actions.ts
+  feedback_card: "Shows signed-in people a one-question feedback card in the bottom corner and saves their answers; with it off nothing is shown and nothing is saved.",
   // src/lib/jobs/lifecycle.ts: only the read-only dry run exists; the waves that would act on these flags are not built
   job_lifecycle_close_imports:
     "Reserved for closing sheet-imported jobs that state no deadline seven days after import; nothing acts on it yet, so switching it on changes nothing today.",

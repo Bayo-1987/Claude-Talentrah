@@ -137,6 +137,8 @@ const COUNTLESS_ITEMS = [
   // search box. No count: unlike the queues above, there is no "pending"
   // state here, since a live posting nobody's flagged isn't waiting on
   // anything — this is a search tool, not a worklist.
+  // Answers to the in-app feedback card (FEEDBACK-WIDGET-1). Not a queue: nothing waits to be decided. NOT under /admin/feedback: the active link is matched by prefix.
+  { href: "/admin/ratings", label: "Card ratings", permission: "feedback" },
   { href: "/admin/postings", label: "Find a posting", permission: "reported_postings" },
   { href: "/admin/feature-flags", label: "Feature flags", permission: "feature_flags" },
   { href: "/admin/messages", label: "User messages", permission: "user_messaging" },

@@ -24,7 +24,7 @@ describe("the privacy policy's job-description line", () => {
   });
 
   it("carries the new last-updated date", () => {
-    expect(text).toContain("October 3, 2026");
+    expect(text).toContain("December 23, 2026");
     expect(text).not.toContain("September 16, 2026");
   });
 });

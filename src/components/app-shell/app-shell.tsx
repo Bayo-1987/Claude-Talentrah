@@ -13,6 +13,8 @@ import { hasUnreadNotification } from "@/lib/notifications/unread";
 import { inboxEnabled } from "@/lib/notifications/inbox/enabled";
 import { CreditsBalanceProvider } from "@/components/app-shell/credits-balance";
 import { InstallStripLazy } from "@/components/pwa/install-strip-lazy";
+import { FeedbackCardLazy } from "@/components/feedback-card/feedback-card-lazy";
+import { feedbackCardEnabled } from "@/lib/feedback-card/enabled";
 
 /**
  * The shell every route under (app) renders inside — masthead (signed-in) or
@@ -149,6 +151,8 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
    * this does not add a second sequential round trip to a layout that
    * already fought to remove one.
    */
+  // The feedback card's switch (FEEDBACK-WIDGET-1), read alongside the lookups below in the same way as the bell's. Off, or unreadable, and the card is not loaded at all.
+  const feedbackCardOnPending = feedbackCardEnabled();
   // PR-B: the inbox bell exists only while notifications_master is on. Started HERE and awaited after the lookups below, so it runs alongside them (no extra round trip). The existing server flag reader, request-memoised
   // (one read per render, none cached across requests); it fails closed, so a missing row or a read error means no bell.
   const bellOnPending = inboxEnabled();
@@ -159,6 +163,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
     isOrganisationMember(session.user.id),
   ]);
   const bellOn = await bellOnPending;
+  const feedbackCardOn = await feedbackCardOnPending;
 
   return (
     <CreditsBalanceProvider serverBalance={profile.credits_balance}>
@@ -216,7 +221,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
       >
         <div
           data-testid="content-column"
-          className="min-w-0 flex-1 px-6 py-8 min-[760px]:px-10 print:p-0"
+          className={`min-w-0 flex-1 px-6 py-8 min-[760px]:px-10 print:p-0${feedbackCardOn ? " min-[760px]:pb-24" : ""}`}
         >
           {children}
         </div>
@@ -258,6 +263,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
         nothing when it mounts after hydration) and sits last in DOM order, so the skip link stays the first Tab stop. Lazy and client-only; see src/components/pwa/install-strip.tsx.
       */}
       <InstallStripLazy />
+      <FeedbackCardLazy enabled={feedbackCardOn} userId={session.user.id} layout="seeker" askApply={!isMember} />
       {/*
         The first-visit hint, gated on the SERVER rather than in the client.
 
