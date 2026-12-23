@@ -39,7 +39,7 @@ async function showStrip(page: Page) {
 }
 
 /** `shown` is what must be there once the page has settled: the small button, or the card where it opens by itself (the button is then gone). */
-async function arrive(page: Page, width: number, path = "/jobs", shown = "feedback-launcher") {
+async function arrive(page: Page, width: number, path = "/tracker", shown = "feedback-launcher") {
   await page.addInitScript(() => localStorage.setItem("talentrah-cookie-consent", "accepted"));
   await page.setViewportSize({ width, height: 800 });
   await page.goto(path);
@@ -91,9 +91,11 @@ test("third visit day: it opens by itself, a rating is sent, the card closes and
   const { data, error } = await admin.from("feedback_card_responses").select("rating, comment, route, role, device_class").eq("user_id", testUser.id);
   expect(error).toBeNull();
   expect(data).toEqual([{ rating: 4, comment, route: "/jobs", role: "seeker", device_class: "computer" }]);
+  // /jobs has no small button (feedback-card-jobs.spec.ts); the cap keeps the card shut.
   await page.reload();
-  await expect(page.getByTestId("feedback-launcher")).toBeVisible();
+  await page.waitForLoadState("networkidle");
   await expect(card).toHaveCount(0);
+  await expect(page.getByTestId("feedback-launcher")).toHaveCount(0);
 });
 
 test("settings shows neither", async ({ authedPage: page }) => {
@@ -108,7 +110,7 @@ test("the flag off: nothing at all", async ({ authedPage: page }) => {
   await setFlag(false);
   try {
     await page.setViewportSize({ width: 1360, height: 800 });
-    await page.goto("/jobs");
+    await page.goto("/tracker");
     await expect(page.getByTestId("farah-sheet")).toBeAttached();
     await page.waitForLoadState("networkidle");
     await expect(page.getByTestId("feedback-launcher")).toHaveCount(0);

@@ -24,7 +24,7 @@ export const metadata: Metadata = pageMetadata({
  */
 export default function PrivacyPolicyPage() {
   return (
-    <LegalPage eyebrow="Legal" title="Privacy Policy" lastUpdated="October 3, 2026">
+    <LegalPage eyebrow="Legal" title="Privacy Policy" lastUpdated="December 23, 2026">
       <p>
         This Privacy Policy explains what personal data Talentrah (&quot;Talentrah,&quot;
         &quot;we,&quot; &quot;us&quot;) collects when you use our website and app, why we collect

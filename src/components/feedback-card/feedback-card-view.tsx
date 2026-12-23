@@ -15,6 +15,8 @@ import { COMMENT_MAX } from "@/lib/feedback-card/types";
  */
 export interface FeedbackCardViewProps {
   open: boolean;
+  /** Whether a closed card leaves its small button behind. Off on the job listings. */
+  launcher?: boolean;
   layout: "seeker" | "employer";
   rating: number | null;
   comment: string;
@@ -64,6 +66,7 @@ function Face({ mouth }: { mouth: string }) {
 
 export function FeedbackCardView(p: FeedbackCardViewProps) {
   if (!p.open) {
+    if (p.launcher === false) return null;
     return (
       <button
         type="button"

@@ -19,7 +19,7 @@ export default function DataCookieNoticePage() {
     <LegalPage
       eyebrow="Legal"
       title="Data & Cookie Notice"
-      lastUpdated="October 27, 2026"
+      lastUpdated="December 23, 2026"
     >
       <p>
         This notice explains, in plain terms, the technical side of how

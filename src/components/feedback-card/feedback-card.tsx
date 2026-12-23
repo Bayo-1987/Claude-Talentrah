@@ -9,6 +9,7 @@ import { feedbackCardAllowedFor } from "@/lib/feedback-card/routes";
 import { applyRecorded, canAutoOpen, markAnswered, markShown, recordApply, recordVisit, snooze, visitDaysReached, type CardStorage } from "@/lib/feedback-card/schedule";
 import type { FeedbackCardResult } from "@/lib/feedback-card/types";
 import { FeedbackCardView } from "./feedback-card-view";
+import { feedbackButtonAllowedFor } from "@/lib/feedback-card/launcher";
 
 /**
  * The feedback card's behaviour (FEEDBACK-WIDGET-1). Mounted once per signed-in shell (through feedback-card-lazy.tsx), only when the `feedback_card` flag is on.
@@ -17,6 +18,7 @@ import { FeedbackCardView } from "./feedback-card-view";
  * list, and can be opened at any time with the small button. The apply is not reported by any apply button: the card asks the server (first-apply.ts) after each page,
  * until the answer is yes. An apply that leaves the person on the same page is therefore picked up on their next one.
  * ✕, "Not now" and the schedule: closing a card that opened by itself counts ("Not now" brings it back sooner); closing one you opened yourself changes nothing.
+ * The one exception to "the small button" is the job listings, where it is not drawn (launcher.ts); the card still opens by itself there.
  */
 export interface FeedbackCardProps {
   userId: string;
@@ -122,6 +124,7 @@ export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardP
   return (
     <FeedbackCardView
       open={openedBy !== null}
+      launcher={feedbackButtonAllowedFor(pathname)}
       layout={layout}
       rating={rating}
       comment={comment}
