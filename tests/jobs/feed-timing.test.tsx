@@ -156,7 +156,7 @@ const timing = () => lines.filter((l) => l.startsWith("[feed-timing] ")).map((l)
 const FIELDS = [
   "tab", "has_search", "has_country_filter", "page",
   "total_ms", "start_to_first_read_ms", "first_reads_wall_ms", "window_fetch_ms", "score_ms", "sort_ms", "index_ms", "page_reads_wall_ms",
-  "rows_read", "chunks", "window_size", "resume_skill_count", "cards_rendered", "cards_and_suggestions_json_bytes",
+  "rows_read", "chunks", "window_size", "resume_skill_count", "cards_rendered", "cards_and_suggestions_json_bytes", "distinct_values",
 ];
 
 const RANKED: Array<[string, Record<string, string>]> = [

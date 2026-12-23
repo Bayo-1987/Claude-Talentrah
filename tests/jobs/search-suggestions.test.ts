@@ -10,8 +10,13 @@
  * company + location — returns 28, because "Remote, Lagos, Nigeria" and
  * "Lagos, Nigeria; Remote, Nigeria" contain it too.
  *
- * A count beside a suggestion is a promise about what clicking it does. These
- * tests exist to keep the count and the promise the same number.
+ * ── WHAT THE COUNT IS NOW (FEED-LATENCY-1 phase 2) ────────────────────────
+ *
+ * Keeping the count equal to a substring search meant scanning every row once
+ * for every value, which took most of the feed's response time. A count is now
+ * the number of postings whose OWN title, company or location part is the
+ * value (tests/jobs/search-suggestions-counting.test.ts holds the rule), so a
+ * search can return more than the number shown.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -48,7 +53,8 @@ const BOARD: Job[] = [
 ];
 
 describe("counts are what the search will actually return", () => {
-  it.each(["Lagos, Nigeria", "Kano, Nigeria", "Moniepoint", "Data Analyst - Fraud"])(
+  // Holds for a value that appears in no other field: not for "Lagos, Nigeria" below.
+  it.each(["Kano, Nigeria", "Moniepoint", "Data Analyst - Fraud"])(
     "%s: the suggested count equals searchJobs' result count",
     (value) => {
       const index = buildSuggestionIndex(BOARD);
@@ -58,12 +64,12 @@ describe("counts are what the search will actually return", () => {
     },
   );
 
-  it("counts Lagos across the joined forms, not just the exact cell", () => {
-    // 4 postings contain "Lagos, Nigeria": two plain, one "Remote, Lagos,
-    // Nigeria", one "Lagos, Nigeria; Remote, Nigeria". A frequency count of
-    // the atomic value would say 2 and be wrong by half.
+  it("counts Lagos where it is a location of its own, not where it is inside another one", () => {
+    // Two plain rows and one "Lagos, Nigeria; Remote, Nigeria". "Remote, Lagos,
+    // Nigeria" is its own value, although a substring search finds it too.
     const index = buildSuggestionIndex(BOARD);
-    expect(index.find((s) => s.value === "Lagos, Nigeria")!.count).toBe(4);
+    expect(index.find((s) => s.value === "Lagos, Nigeria")!.count).toBe(3);
+    expect(searchJobs(BOARD, "Lagos, Nigeria")).toHaveLength(4);
   });
 });
 
