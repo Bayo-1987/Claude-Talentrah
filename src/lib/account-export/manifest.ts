@@ -125,6 +125,7 @@ export const EXPORT_MANIFEST: readonly ExportTable[] = [
   }),
   table("farah_messages", { owner: ["user_id"], include: "content context created_at id role user_id" }),
   table("farah_session_events", { owner: ["user_id"], include: "created_at entry_point event_type id session_id user_id" }),
+  table("feedback_card_responses", { owner: ["user_id"], include: "comment created_at device_class id plan rating role route user_id" }),
   table("feedback", {
     owner: ["user_id"],
     include: "category created_at id message page_path status triaged_at user_id",

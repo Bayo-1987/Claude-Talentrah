@@ -62,6 +62,13 @@ export default function PrivacyPolicyPage() {
         </li>
       </ul>
 
+      <p>
+        <strong>Product feedback.</strong> If you answer the short feedback card in the app, we store your rating, your optional comment, the page you were on,
+        your account type (job seeker or employer), your plan, and whether you used a phone or a computer, together with your account. We use it only to
+        improve Talentrah, and only Talentrah administrators can read it. Please don&apos;t include sensitive personal details in your comment. It is deleted
+        when you delete your account.
+      </p>
+
       <h2>Signing in with Google</h2>
       <p>
         If you choose to sign in with Google, Talentrah requests only your

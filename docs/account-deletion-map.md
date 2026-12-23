@@ -57,6 +57,7 @@ handed over.
 | `farah_messages.user_id` | profiles | CASCADE | delete | Farah threads |
 | `farah_session_events.user_id` | profiles | CASCADE | delete | Farah session analytics |
 | `feature_flags.updated_by` | profiles | SET NULL | detach | who last changed a flag |
+| `feedback_card_responses.user_id` | profiles | CASCADE | delete | the person's own answers to the in-app feedback card (0288): rating, comment, page, account type, plan and device class |
 | `feedback.triaged_by` | profiles | SET NULL | detach | an admin's triage of someone else's feedback |
 | `feedback.user_id` | profiles | CASCADE | delete | the person's own feedback |
 | `job_posting_apply_email_events.actor_user_id` | profiles | SET NULL | anonymise | who set, changed or cleared the apply-by-email address on an organisation's job (0275): the change stays as the audit record, the link to the person is dropped |

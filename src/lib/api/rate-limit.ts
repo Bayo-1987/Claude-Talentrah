@@ -89,6 +89,11 @@ export const RATE_LIMITS = {
    * something ordinary reaches. consumeRateLimit fails CLOSED, so an unreadable counter sends nothing.
    */
   receiptResend: { limit: 5, windowSeconds: 60 * 60 * 24 },
+  /*
+   * The one-question feedback card (FEEDBACK-WIDGET-1). Ten answers a day per user is far more than a person sends and bounds what a script can write; the card's table
+   * has no client grant, so this server action is the only way in and the limit cannot be walked round.
+   */
+  feedbackCard: { limit: 10, windowSeconds: 60 * 60 * 24 },
 } as const;
 
 export interface RateLimitOutcome {

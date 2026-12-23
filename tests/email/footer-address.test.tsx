@@ -100,7 +100,11 @@ describe("one place", () => {
   });
 
   it("the privacy page changes in ONE sentence (the registered name), and every other character of its text is as it was", () => {
-    const text = plain(renderToStaticMarkup(createElement(PrivacyPolicyPage as never)));
+    // FEEDBACK-WIDGET-1 added one owner-approved paragraph ("Product feedback."; its wording is pinned in tests/feedback-card/wiring.test.ts). It is cut out whole, so the hash below is still the original one.
+    const rendered = renderToStaticMarkup(createElement(PrivacyPolicyPage as never));
+    const html = rendered.replace(/<p><strong>Product feedback\.<\/strong>[\s\S]*?<\/p>/, "");
+    expect(html).not.toBe(rendered);
+    const text = plain(html);
     expect(text).toContain("Talentrah is built and operated by Zimcrest Technologies, JF4, Sky Memorial Complex, Zone 5, Wuse, Abuja, Nigeria. Information we collect");
     const rest = text.replace("Talentrah is built and operated by Zimcrest Technologies, JF4, Sky Memorial Complex, Zone 5, Wuse, Abuja, Nigeria.", "");
     expect(rest).not.toBe(text);

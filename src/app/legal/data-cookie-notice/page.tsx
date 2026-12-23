@@ -106,6 +106,12 @@ export default function DataCookieNoticePage() {
           you picked are held in your browser until the job is posted, when
           they are uploaded with the job and removed from your browser.
         </li>
+        <li>
+          <strong>talentrah:feedback-card</strong> — for the short feedback
+          card: the first few days you visited and when the card may next
+          appear. The full name of each note also carries your account&apos;s
+          ID, so two people sharing a browser are kept apart.
+        </li>
       </ul>
 
       <h2>Where your data is processed</h2>

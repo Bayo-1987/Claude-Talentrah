@@ -105,26 +105,31 @@ describe("the text area is not part of the shared UI barrel", () => {
   });
 
   /*
-   * THE ONE DELIBERATE EXCEPTION. The signed-in layout ((app)/layout.tsx) mounts the Farah panel on every page, and the panel's message box is the shared TextArea in its compact mode (S3-54). So the text area
+   * THE DELIBERATE EXCEPTIONS. (The second one, FEEDBACK-WIDGET-1: the feedback card's optional comment. The card is imported lazily, only when its flag is on, so the box is in no page's first load through it.) The signed-in layout ((app)/layout.tsx) mounts the Farah panel on every page, and the panel's message box is the shared TextArea in its compact mode (S3-54). So the text area
    * is on every signed-in page by design, and the cost S1 measured (about 3.2 KB gzip) is paid there once, for a control that is on every page. What this still guards: the ONLY way into the text area from the
    * layout is the panel's composer. A second route in (a page, a filter bar, anything else) fails here.
    */
-  it("from the signed-in layout, the text area is reached only through the Farah panel's composer", () => {
+  it("from the signed-in layout, the text area is reached only through the Farah panel's composer and the lazy feedback card", () => {
     const COMPOSER = join(SRC, "components/app-shell/farah-composer.tsx");
+    const CARD = join(SRC, "components/feedback-card/feedback-card.tsx");
     const layout = join(SRC, "app/(app)/layout.tsx");
+    // The card's exception holds only while it stays lazy: its one importer takes it with import(), and takes only types statically.
+    const lazy = stripComments(readFileSync(join(SRC, "components/feedback-card/feedback-card-lazy.tsx"), "utf8"));
+    expect(lazy).toContain('import("./feedback-card")');
+    expect(lazy.match(/^import (?!type )[^\n]*from "\.\/feedback-card";/m)).toBeNull();
     expect(reachable([layout]).has(TEXT_AREA), "the layout should reach the text area through the composer (the exception is real)").toBe(true);
-    // Walk the layout's graph without ever entering the composer: the text area must not be reachable another way.
+    // Walk the layout's graph without ever entering the composer or the card: the text area must not be reachable another way.
     const seen = new Set<string>();
     const queue = [layout];
     while (queue.length) {
       const file = queue.pop()!;
-      if (seen.has(file) || file === COMPOSER) continue;
+      if (seen.has(file) || file === COMPOSER || file === CARD) continue;
       seen.add(file);
       for (const spec of specifiersOf(file)) {
         const next = resolveSpecifier(file, spec);
         if (next && !seen.has(next)) queue.push(next);
       }
     }
-    expect(seen.has(TEXT_AREA), "the text area is reachable from the signed-in layout by a route other than the panel's composer").toBe(false);
+    expect(seen.has(TEXT_AREA), "the text area is reachable from the signed-in layout by a route other than the panel's composer and the lazy card").toBe(false);
   });
 });
