@@ -684,6 +684,8 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
   let savedEntries: SavedEntry[] = [];
   let savedTotal = 0;
   let savedLoaded = 0;
+  // The search call returned an error: the list is empty because nothing was answered, not because nothing matches (SEARCH-FAIL-MESSAGE-1).
+  let searchFailed = false;
   if (tab === "saved") {
     const { rows, total } = await savedRowsQuery!;
     savedTotal = total;
@@ -699,6 +701,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
     savedEntries = entries.filter((e) => entryMatchesQuery(e, q));
   } else if (q) {
     if (searchResult?.error) {
+      searchFailed = true;
       console.error("[jobs] full-text search failed:", searchResult.error);
     }
     jobs = (searchResult?.data ?? []) as unknown as FeedJobPosting[];
@@ -1141,7 +1144,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
         feed silently, show what exists and then the rest, with an honest
         line saying so" rather than a filter that quietly does nothing.
       */}
-      {countryFallbackNotice && (
+      {countryFallbackNotice && !searchFailed && (
         <p className="border-[1.5px] border-line bg-card px-4 py-3 text-[13.5px] text-ink-soft">
           {countryFallbackNotice.matched === 0
             ? `No jobs in ${countryFallbackNotice.country} or remote match these filters right now`
@@ -1156,7 +1159,9 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
             ? savedEmptyState({ savedTotal, shown: 0 }) === "filtered"
               ? "None of your saved jobs match these filters — try clearing them."
               : "No saved jobs yet — tap the heart icon on a job to save it here."
-            : "No jobs match these filters right now — try clearing them."}
+            : searchFailed
+              ? "Search didn't finish. Please try again."
+              : "No jobs match these filters right now — try clearing them."}
         </p>
       ) : (
         <div className="flex flex-col gap-4">
