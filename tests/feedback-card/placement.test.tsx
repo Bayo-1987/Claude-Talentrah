@@ -1,6 +1,6 @@
 /**
  * FEEDBACK-CARD-3: where the card may open BY ITSELF. On a job's own page it opens only where the Farah column shows, and never on top of Apply or Save; on a phone only the
- * button is there. Never over a dialog, or over a form with something to type into. The rules are tested on their own with a stand-in document, then through the card:
+ * button is there. Never over a dialog, or over a form with something to type into, except on the job listings on a phone, where it opens whatever is there and steps aside for typing. The rules are tested on their own with a stand-in document, then through the card:
  * the controller and view are real; React's hooks, the pathname and (in some cases) the measurement are the only fakes. The browser proof is in e2e/feedback-card-opening.
  */
 import type { ReactElement } from "react";
@@ -28,7 +28,7 @@ vi.mock("@/lib/feedback-card/placement", async (importOriginal) => {
 });
 
 import { FeedbackCard } from "@/components/feedback-card/feedback-card";
-import { APPLY_OR_SAVE, coversPage, DIALOGS, mayOpenByItself } from "@/lib/feedback-card/placement";
+import { APPLY_OR_SAVE, coversPage, DIALOGS, isTypingField, mayOpenByItself } from "@/lib/feedback-card/placement";
 import { storageKey } from "@/lib/feedback-card/schedule";
 
 type Rect = { left: number; top: number; right: number; bottom: number };
@@ -89,26 +89,47 @@ describe("may it open by itself at all", () => {
 
 describe("would the card, as drawn, stand on something", () => {
   it("on a job's own page: Apply or Save", () => {
-    expect(coversPage(CARD, JOB, documentOf({ controls: [node(rect(760, 500, 90, 40))] }))).toBe(true);
-    expect(coversPage(CARD, JOB, documentOf({ controls: [node(rect(40, 500, 90, 40)), node(rect(140, 500, 90, 40))] }))).toBe(false);
-    expect(coversPage(CARD, JOB, documentOf({ controls: [node(rect(760, 780, 90, 40))] })), "touching is not covering").toBe(false);
+    expect(coversPage(CARD, JOB, 1360, documentOf({ controls: [node(rect(760, 500, 90, 40))] }))).toBe(true);
+    expect(coversPage(CARD, JOB, 1360, documentOf({ controls: [node(rect(40, 500, 90, 40)), node(rect(140, 500, 90, 40))] }))).toBe(false);
+    expect(coversPage(CARD, JOB, 1360, documentOf({ controls: [node(rect(760, 780, 90, 40))] })), "touching is not covering").toBe(false);
   });
 
   it("on any page: a form with something to type into", () => {
-    for (const path of [JOB, "/tracker"]) expect(coversPage(CARD, path, documentOf({ forms: [node(rect(700, 600, 200, 100), { field: true })] })), path).toBe(true);
-    expect(coversPage(CARD, "/tracker", documentOf({ forms: [node(rect(40, 100, 200, 100), { field: true })] }))).toBe(false);
+    for (const path of [JOB, "/tracker"]) expect(coversPage(CARD, path, 1360, documentOf({ forms: [node(rect(700, 600, 200, 100), { field: true })] })), path).toBe(true);
+    expect(coversPage(CARD, "/tracker", 1360, documentOf({ forms: [node(rect(40, 100, 200, 100), { field: true })] }))).toBe(false);
   });
 
   it("not a form that is only a button (Save, Apply on a job card), and not the card's own form", () => {
-    expect(coversPage(CARD, "/jobs", documentOf({ forms: [node(rect(760, 500, 90, 40))] }))).toBe(false);
+    expect(coversPage(CARD, "/jobs", 1360, documentOf({ forms: [node(rect(760, 500, 90, 40))] }))).toBe(false);
     const own = node(rect(750, 560, 300, 200), { field: true });
     const card = node(rect(740, 480, 320, 300), { inside: [own] }) as unknown as Element;
-    expect(coversPage(card, "/tracker", documentOf({ forms: [own] }))).toBe(false);
+    expect(coversPage(card, "/tracker", 1360, documentOf({ forms: [own] }))).toBe(false);
   });
 
   it("with no card or no document there is nothing to measure", () => {
-    expect(coversPage(null, JOB, documentOf({ controls: [node(rect(760, 500, 90, 40))] }))).toBe(false);
-    expect(coversPage(CARD, JOB, undefined)).toBe(false);
+    expect(coversPage(null, JOB, 1360, documentOf({ controls: [node(rect(760, 500, 90, 40))] }))).toBe(false);
+    expect(coversPage(CARD, JOB, 1360, undefined)).toBe(false);
+  });
+
+  it("on the job listings on a phone: nothing on the page counts, so a first visit always gets it", () => {
+    const doc = documentOf({ forms: [node(rect(700, 600, 200, 100), { field: true })] });
+    for (const path of ["/jobs", "/jobs/"]) for (const width of [320, 390, 759]) expect(coversPage(CARD, path, width, doc), `${path} ${width}`).toBe(false);
+    expect(coversPage(CARD, "/jobs", 760, doc), "a computer").toBe(true);
+    for (const path of ["/tracker", "/jobs/remote", JOB]) expect(coversPage(CARD, path, 390, doc), path).toBe(true);
+  });
+});
+
+describe("a field being typed in", () => {
+  const field = (matches: boolean, extra: object = {}) => ({ matches: () => matches, ...extra }) as unknown as Element;
+  it("is a field or an editable element outside the card, nothing else", () => {
+    const own = field(true);
+    const card = node(rect(0, 0, 10, 10), { inside: [own] }) as unknown as Element;
+    expect(isTypingField(field(true), card)).toBe(true);
+    expect(isTypingField(field(true), null)).toBe(true);
+    expect(isTypingField(field(false, { isContentEditable: true }), card)).toBe(true);
+    expect(isTypingField(field(false), card)).toBe(false);
+    expect(isTypingField(own, card)).toBe(false);
+    for (const nothing of [null, undefined, {}]) expect(isTypingField(nothing, card)).toBe(false);
   });
 });
 
@@ -117,6 +138,10 @@ describe("the card, from page to page", () => {
   let store: Map<string, string>;
   let width: number;
   let page: Page;
+  let focused: unknown;
+  let listeners: Map<string, ((e: object) => void)[]>;
+  const FIELD = { matches: () => true };
+  const BUTTON = { matches: () => false };
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -132,10 +157,16 @@ describe("the card, from page to page", () => {
       },
       localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
     });
+    focused = null;
+    listeners = new Map();
     vi.stubGlobal("document", {
-      activeElement: null,
+      get activeElement() {
+        return focused;
+      },
       body: {},
       querySelectorAll: (selector: string) => documentOf(page).querySelectorAll(selector),
+      addEventListener: (type: string, fn: (e: object) => void) => void listeners.set(type, [...(listeners.get(type) ?? []), fn]),
+      removeEventListener: (type: string, fn: (e: object) => void) => void listeners.set(type, (listeners.get(type) ?? []).filter((f) => f !== fn)),
     });
   });
   afterEach(() => {
@@ -153,6 +184,13 @@ describe("the card, from page to page", () => {
       isOpen: () => view()?.open === true,
       step: () => view()?.step,
       drawsButton: () => renderToStaticMarkup(out as ReactElement).includes('data-testid="feedback-launcher"'),
+      async focus(to: unknown) {
+        const from = focused;
+        focused = to;
+        for (const fn of listeners.get("focusout") ?? []) if (from) fn({ target: from, relatedTarget: to });
+        for (const fn of listeners.get("focusin") ?? []) if (to) fn({ target: to, relatedTarget: from });
+        out = await settle(inst, FeedbackCard, props);
+      },
       async go(to: string) {
         h.path = to;
         out = await settle(inst, FeedbackCard, props);
@@ -227,4 +265,52 @@ describe("the card, from page to page", () => {
     expect(card.isOpen()).toBe(true);
   });
 
+  describe("on the job listings on a phone", () => {
+    beforeEach(() => {
+      width = 390;
+      page = { forms: [node(rect(700, 600, 200, 100), { field: true })] };
+      // The real measurement, against a card that stands on that form.
+      h.covers.mockImplementation((real: (...a: unknown[]) => boolean, _card: unknown, ...rest: unknown[]) => real(CARD, ...rest));
+    });
+
+    it("opens over the search box, steps aside while something is typed in, and comes back, resting nothing", async () => {
+      const card = await start("/jobs");
+      expect(card.isOpen()).toBe(true);
+      await card.focus(FIELD);
+      expect(card.isOpen()).toBe(false);
+      await card.focus(BUTTON);
+      expect(card.isOpen()).toBe(true);
+      await card.focus(FIELD);
+      await card.focus(null);
+      expect(card.isOpen()).toBe(true);
+      expect(rested()).toBe(false);
+    });
+
+    it("is not drawn over a field already being typed in", async () => {
+      focused = FIELD;
+      const card = await start("/jobs");
+      expect(card.isOpen()).toBe(false);
+      await card.focus(null);
+      expect(card.isOpen()).toBe(true);
+    });
+
+    it("leaves a card the person took up where it is, and stops watching", async () => {
+      const card = await start("/jobs");
+      await card.act("onGive");
+      await card.focus(FIELD);
+      expect(card.isOpen()).toBe(true);
+      expect([...listeners.values()].flat()).toHaveLength(0);
+    });
+
+    it("leaves a computer and other pages as they were: typing does not hide it", async () => {
+      h.covers.mockReturnValue(false);
+      for (const [wide, path] of [[1360, "/jobs"], [390, "/tracker"]] as const) {
+        width = wide;
+        focused = null;
+        const card = await start(path);
+        await card.focus(FIELD);
+        expect(card.isOpen(), path).toBe(true);
+      }
+    });
+  });
 });

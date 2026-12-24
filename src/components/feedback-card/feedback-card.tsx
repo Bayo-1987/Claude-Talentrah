@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { isPhoneWidth } from "@/lib/farah/launcher-rules";
 import { submitFeedbackCardAction } from "@/lib/feedback-card/actions";
-import { coversPage, mayOpenByItself } from "@/lib/feedback-card/placement";
+import { coversPage, isTypingField, mayOpenByItself, opensOverPage } from "@/lib/feedback-card/placement";
 import { feedbackCardAllowedFor } from "@/lib/feedback-card/routes";
 import { canAutoOpen, canRemember, forgetRetiredNotes, markAnswered, markClosed, snooze, type CardStorage } from "@/lib/feedback-card/schedule";
 import type { FeedbackCardResult } from "@/lib/feedback-card/types";
@@ -17,6 +17,7 @@ import { feedbackButtonAllowedFor } from "@/lib/feedback-card/launcher";
  * FEEDBACK-CARD-3: it opens by itself from the first visit and keeps opening until the person acts (schedule.ts): "Not now", ✕ or Escape, or an answer. Never on a page
  * in routes.ts's deny list, and only where placement.ts says it stands on nothing. A card that opened by itself is decided again on every page, so it does not follow
  * a person onto a page that would not have opened it. One the person has taken up ("Give feedback", or the small button) stays with them.
+ * On the job listings on a phone it opens over whatever is there (placement.ts), and one that opened by itself steps aside while something is being typed into.
  * A card that opened by itself starts with an invitation and shows the question after "Give feedback"; the small button goes straight to the question. Which step it is on
  * is not stored. Focus: none is taken by a card opening itself; asking for the question moves it into the card; closing hands it back to the small button, or where that
  * is not drawn, to whatever had it before the card.
@@ -53,6 +54,7 @@ export function FeedbackCard({ userId, layout }: FeedbackCardProps) {
   const [openedBy, setOpenedBy] = useState<"page" | "person" | null>(null);
   const [openFor, setOpenFor] = useState<string | null>(null);
   const [step, setStep] = useState<"invite" | "question">("question");
+  const [typing, setTyping] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
   // What the next render owes focus: into the card, or back out of it, and where it was before.
@@ -65,7 +67,7 @@ export function FeedbackCard({ userId, layout }: FeedbackCardProps) {
   // Read by the page effect, which must not run again merely because the card opened or closed.
   const latest = useRef(openedBy);
   // A card that opened by itself shows only on the page it was decided for: on the next one it is away until that page has been judged.
-  const open = openedBy === "person" || (openedBy === "page" && openFor === pathname);
+  const open = openedBy === "person" || (openedBy === "page" && openFor === pathname && !typing);
 
   useEffect(() => {
     latest.current = openedBy;
@@ -102,8 +104,24 @@ export function FeedbackCard({ userId, layout }: FeedbackCardProps) {
   // Drawn but not yet painted: one that opened by itself and would stand on something goes again, resting nothing.
   useLayoutEffect(() => {
     if (openedBy !== "page" || openFor !== pathname) return;
-    if (coversPage(cardRef.current, pathname, typeof document === "undefined" ? undefined : document)) setOpenedBy(null);
+    if (coversPage(cardRef.current, pathname, window.innerWidth, typeof document === "undefined" ? undefined : document)) setOpenedBy(null);
   }, [openedBy, openFor, pathname]);
+
+  // Before paint, so that it is never drawn over a field already in use. Any field, wherever it is: a phone's keyboard moves a card pinned to the bottom up the page.
+  useLayoutEffect(() => {
+    if (openedBy !== "page" || typeof document === "undefined" || !opensOverPage(pathname, window.innerWidth)) return;
+    const see = (target: EventTarget | null) => setTyping(isTypingField(target, cardRef.current));
+    const into = (event: FocusEvent) => see(event.target);
+    const outOf = (event: FocusEvent) => see(event.relatedTarget);
+    see(document.activeElement);
+    document.addEventListener("focusin", into);
+    document.addEventListener("focusout", outOf);
+    return () => {
+      document.removeEventListener("focusin", into);
+      document.removeEventListener("focusout", outOf);
+      setTyping(false);
+    };
+  }, [openedBy, pathname]);
 
   useEffect(() => {
     const owed = focus.current;

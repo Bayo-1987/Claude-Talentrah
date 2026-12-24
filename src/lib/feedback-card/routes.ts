@@ -62,6 +62,11 @@ function comparable(pathname: string): string {
   return path.replace(/\/+$/, "") || "/";
 }
 
+/** The signed-in job listings themselves, not the pages under them. */
+export function isJobListPath(pathname: string | null | undefined): boolean {
+  return Boolean(pathname) && comparable(pathname!) === "/jobs";
+}
+
 /** A job's own page, not the listings that sit beside it (/jobs, /jobs/remote, /jobs/in/<city>, /jobs/remote/<country>). */
 const JOB_DETAIL = /^\/jobs\/(?!remote$|in$)[^/]+$/;
 
