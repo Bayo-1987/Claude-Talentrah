@@ -54,7 +54,8 @@ function element(name: string, inside: unknown[] = []) {
 }
 
 const body = { name: "body" };
-const doc: { activeElement: unknown; body: unknown } = { activeElement: body, body };
+// The listeners are the job listings' watch for typing; nothing here sends a focus event.
+const doc = { activeElement: body as unknown, body, addEventListener: () => {}, removeEventListener: () => {} };
 let store: Map<string, string>;
 
 beforeEach(() => {
@@ -260,17 +261,17 @@ describe("focus", () => {
 
   it("where no button is drawn (the job listings), it goes back to what had it before the card", async () => {
     const card = await load({ path: "/jobs" });
-    const field = element("the search box");
+    const link = element("a link on the page");
     const give = { name: "Give feedback" };
     card.ref("cardRef").current = element("card", [give]);
-    // Tabbing from the search box into the card: the card hears where focus came from.
-    await card.act("onFocusFrom", field);
+    // Tabbing from a link into the card: the card hears where focus came from. (Not from a field: the card is away while one has focus.)
+    await card.act("onFocusFrom", link);
     doc.activeElement = give;
     await card.act("onGive");
     await card.act("onFocusFrom", give);
     await card.act("onClose");
     expect(card.html()).not.toContain('data-testid="feedback-launcher"');
-    expect(field.focus).toHaveBeenCalledTimes(1);
+    expect(link.focus).toHaveBeenCalledTimes(1);
   });
 
   it("where no button is drawn and that element has gone, nothing is focused", async () => {

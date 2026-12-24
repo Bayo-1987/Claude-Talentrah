@@ -1,6 +1,6 @@
 /**
  * FEEDBACK-CARD-3 in a real browser: the invitation opens from the first visit and keeps opening until the person acts; on a job's own page it opens only where the
- * Farah column shows and never on top of Apply or Save; never over a dialog or a form. The spec switches the `feedback_card` flag on for its own run and puts it back.
+ * Farah column shows and never on top of Apply or Save; never over a dialog, or over a form except on the job listings. The spec switches the `feedback_card` flag on for its own run and puts it back.
  */
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";

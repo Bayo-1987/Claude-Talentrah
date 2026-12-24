@@ -117,41 +117,41 @@ async function sweep(page: Page) {
   });
 }
 
-/** Moves the search box down into the card's place, as a longer banner or another platform's text metrics would: on a phone the two only just touch. */
-const searchBoxLower = (page: Page) =>
+/** Page content with something to type into, fixed where the card stands at any width, and there before the card is judged: no font or loading order decides it. */
+const formUnderTheCard = (page: Page) =>
   page.addInitScript(() => {
-    document.addEventListener("DOMContentLoaded", () => {
-      const style = document.createElement("style");
-      style.textContent = 'form:has(input[name="q"]) { margin-top: 40px !important; }';
-      document.head.appendChild(style);
-    });
+    document.addEventListener("DOMContentLoaded", () =>
+      document.body.insertAdjacentHTML("beforeend", '<form data-testid="under-card" style="position:fixed;left:0;right:0;bottom:100px;height:40px"><input aria-label="under"></form>'),
+    );
   });
 const searchForm = (page: Page) => page.locator('form:has(input[name="q"])');
 
-test("390: the card opens on /jobs even where the search box lies under it", async ({ authedPage: page }) => {
-  await searchBoxLower(page);
-  await arrive(page, 390);
-  const card = page.getByTestId("feedback-card");
-  await expect(card).toBeVisible();
-  // The premise: without it this test would be the one above.
-  expect(overlaps((await card.boundingBox())!, (await searchForm(page).boundingBox())!)).toBe(true);
-});
+for (const width of [390, 760, 1360]) {
+  test(`${width}: the card opens on /jobs even where page content lies under it`, async ({ authedPage: page }) => {
+    await formUnderTheCard(page);
+    await arrive(page, width);
+    const card = page.getByTestId("feedback-card");
+    await expect(card).toBeVisible();
+    // The premise: without it this test would be the one below.
+    expect(overlaps((await card.boundingBox())!, (await page.getByTestId("under-card").boundingBox())!)).toBe(true);
+  });
 
-test("390: the card never stands on a field being typed in", async ({ authedPage: page }) => {
-  await arrive(page, 390);
-  const card = page.getByTestId("feedback-card");
-  await expect(card).toBeVisible();
-  const field = searchForm(page).locator('input[name="q"]');
-  await field.focus();
-  await expect(card).toHaveCount(0);
-  // A phone's keyboard takes height from the page, which would carry a card pinned to the bottom up over the box.
-  await page.setViewportSize({ width: 390, height: 480 });
-  await field.pressSequentially("engineer");
-  await expect(card).toHaveCount(0);
-  await page.setViewportSize({ width: 390, height: 800 });
-  await field.blur();
-  await expect(card).toBeVisible();
-});
+  test(`${width}: on /jobs the card never stands on a field being typed in`, async ({ authedPage: page }) => {
+    await arrive(page, width);
+    const card = page.getByTestId("feedback-card");
+    await expect(card).toBeVisible();
+    const field = searchForm(page).locator('input[name="q"]');
+    await field.focus();
+    await expect(card).toHaveCount(0);
+    // A phone's keyboard takes height from the page, which would carry a card pinned to the bottom up over the box.
+    await page.setViewportSize({ width, height: 480 });
+    await field.pressSequentially("engineer");
+    await expect(card).toHaveCount(0);
+    await page.setViewportSize({ width, height: 800 });
+    await field.blur();
+    await expect(card).toBeVisible();
+  });
+}
 
 for (const width of [390, 1360]) {
   test(`${width}: the card still opens by itself on /jobs, clear of Farah`, async ({ authedPage: page }) => {

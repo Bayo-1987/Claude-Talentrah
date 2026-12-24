@@ -2,8 +2,9 @@
  * Where the card may open BY ITSELF (FEEDBACK-CARD-3). It only reads the page as drawn; nothing is stored. A card the person opens by hand is not limited by this.
  *
  *   - never while a dialog is open;
- *   - never on top of a form with something to type into (a form that is only a button, like Save on a job card, is not one), except on the job listings on a phone:
- *     there it opens whatever is on the page, since the search box sits where the card goes, and instead steps aside while anything is being typed into;
+ *   - never on top of a form with something to type into (a form that is only a button, like Save on a job card, is not one), except on the job listings, at any width:
+ *     there it opens whatever is on the page, and instead steps aside while anything is being typed into. The listings are drawn after a loading state and the search box
+ *     lands where the card goes at some widths, so measuring there gave whichever answer the loading order gave;
  *   - on a job's own page, only where the Farah column shows (not on a phone), and never on top of Apply or Save. Neither to be found means no.
  *
  * It is judged once per page, when the card opens: scrolling afterwards is not watched.
@@ -20,8 +21,8 @@ const drawn = (el: Element) => el.getClientRects().length > 0 && (el.checkVisibi
 const all = (doc: Document, selector: string) => Array.from(doc.querySelectorAll(selector)).filter(drawn);
 
 const TYPED = `${FIELDS}:not([type="checkbox"]):not([type="radio"])`;
-/** The job listings on a phone: the invitation opens whatever is on the page, and steps aside for typing. */
-export const opensOverPage = (pathname: string, widthPx: number) => isJobListPath(pathname) && isPhoneWidth(widthPx);
+/** The job listings: the invitation opens whatever is on the page, and steps aside for typing. */
+export const opensOverPage = (pathname: string) => isJobListPath(pathname);
 /** Whether this is something a person types into (or picks from), and not part of the card. */
 export function isTypingField(target: unknown, card: Element | null): boolean {
   const el = target as Partial<HTMLElement> | null | undefined;
@@ -35,8 +36,8 @@ export function mayOpenByItself(pathname: string, widthPx: number, doc: Document
 }
 
 /** Once it is drawn, before the browser paints it: whether it stands on something it must not. */
-export function coversPage(card: Element | null, pathname: string, widthPx: number, doc: Document | undefined): boolean {
-  if (!card || !doc?.querySelectorAll || opensOverPage(pathname, widthPx)) return false;
+export function coversPage(card: Element | null, pathname: string, doc: Document | undefined): boolean {
+  if (!card || !doc?.querySelectorAll || opensOverPage(pathname)) return false;
   const mine = card.getBoundingClientRect();
   const under = (el: Element) => {
     const at = el.getBoundingClientRect();

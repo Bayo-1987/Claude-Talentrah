@@ -166,14 +166,15 @@ test("focus: none taken at step A, moved into step B, and handed back on close",
 test("focus where no button is drawn: it goes back to what had it before the card", async ({ authedPage: page }) => {
   await arrive(page, 1360, "/jobs", "feedback-card");
   const card = page.getByTestId("feedback-card");
-  const search = page.locator("main input:not([type=hidden])").first();
-  await search.focus();
+  // A link, not the search box: the card is away while a field has focus, so nobody can get from one straight to the other.
+  const before = page.locator("main a[href]:visible").first();
+  await before.focus();
   await card.getByRole("button", { name: "Give feedback" }).focus();
   await page.keyboard.press("Enter");
   await expect(card).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(card).toHaveCount(0);
-  await expect(search).toBeFocused();
+  await expect(before).toBeFocused();
 });
 
 test("the card is rounded, with a border and no shadow; the small button stays square", async ({ authedPage: page }) => {
