@@ -1,6 +1,7 @@
 /**
  * FEEDBACK-WIDGET-1 in a real browser: the card must never cover the Farah column, the Farah launcher or the install strip, at any of the widths the Reviewer named.
  * The spec switches the `feedback_card` flag on for its own run and puts it back; the suite runs one spec at a time (playwright.config.ts, workers: 1).
+ * FEEDBACK-CARD-2 adds: both steps of a card that opened by itself at 375px, on a tall and a short screen; where focus goes; and the rounding.
  */
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
@@ -83,6 +84,7 @@ test("third visit day: it opens by itself, a rating is sent, the card closes and
   }, testUser.id);
   await arrive(page, 1360, "/jobs", "feedback-card");
   const card = page.getByTestId("feedback-card");
+  await card.getByRole("button", { name: "Give feedback" }).click();
   await card.getByRole("radio", { name: "4 of 5: Good" }).check({ force: true });
   const comment = `e2e ${randomUUID().slice(0, 8)}`;
   await card.getByRole("textbox").fill(comment);
@@ -96,6 +98,104 @@ test("third visit day: it opens by itself, a rating is sent, the card closes and
   await page.waitForLoadState("networkidle");
   await expect(card).toHaveCount(0);
   await expect(page.getByTestId("feedback-launcher")).toHaveCount(0);
+});
+
+/** The third visit day, so the card opens by itself. */
+async function dueToday(page: Page, userId: string) {
+  await page.addInitScript((id) => localStorage.setItem(`talentrah:feedback-card:${id}:visit-days`, JSON.stringify(["2026-1-1", "2026-1-2"])), userId);
+}
+
+/** Fits across, and every control can be brought into view and is what is really under the pointer there. */
+async function expectReachable(page: Page, step: string) {
+  const card = page.getByTestId("feedback-card");
+  expect(await card.evaluate((el) => el.scrollWidth - el.clientWidth), `${step}: the card scrolls sideways`).toBeLessThanOrEqual(0);
+  const controls = await card.locator("button, input[type=radio], textarea").all();
+  expect(controls.length, step).toBeGreaterThanOrEqual(3);
+  for (const control of controls) {
+    await control.scrollIntoViewIfNeeded();
+    const reached = await control.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { hit: at === el || el.contains(at), across: r.left >= 0 && r.right <= innerWidth, name: el.getAttribute("aria-label") ?? el.textContent ?? el.tagName };
+    });
+    expect(reached, `${step}: ${reached.name}`).toMatchObject({ hit: true, across: true });
+  }
+  await card.evaluate((el) => (el.scrollTop = 0));
+}
+
+for (const height of [812, 560]) {
+  test(`375x${height}: both steps fit across, stay above the install strip, and every control can be reached`, async ({ authedPage: page, testUser }) => {
+    await dueToday(page, testUser.id);
+    await page.addInitScript(() => localStorage.setItem("talentrah-cookie-consent", "accepted"));
+    await page.setViewportSize({ width: 375, height });
+    await page.goto("/tracker");
+    const card = page.getByTestId("feedback-card");
+    await expect(card).toBeVisible();
+    await showStrip(page);
+    for (const step of ["step A", "step B"]) {
+      if (step === "step B") await card.getByRole("button", { name: "Give feedback" }).click();
+      const mine = await box(page, "feedback-card");
+      expect(mine.x, `${step}: off the left edge`).toBeGreaterThanOrEqual(0);
+      expect(mine.x + mine.width, `${step}: off the right edge`).toBeLessThanOrEqual(375);
+      expect(mine.y, `${step}: off the top`).toBeGreaterThanOrEqual(0);
+      const strip = await box(page, "install-strip");
+      expect(mine.y + mine.height, `${step}: reaches into the install strip`).toBeLessThanOrEqual(strip.y);
+      expect(overlaps(mine, await box(page, "farah-launcher")), `${step}: covers the Farah launcher`).toBe(false);
+      await expectReachable(page, step);
+    }
+  });
+}
+
+test("focus: none taken at step A, moved into step B, and handed back on close", async ({ authedPage: page, testUser }) => {
+  await dueToday(page, testUser.id);
+  await arrive(page, 1360, "/tracker", "feedback-card");
+  const card = page.getByTestId("feedback-card");
+  const launcher = page.getByTestId("feedback-launcher");
+  const inside = () => card.evaluate((el) => el.contains(document.activeElement));
+  expect(await inside()).toBe(false);
+  await card.getByRole("button", { name: "Give feedback" }).click();
+  await expect(card).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  await expect(launcher).toBeFocused();
+  await launcher.click();
+  await expect(card).toBeFocused();
+  await card.getByRole("button", { name: "Not now" }).click();
+  await expect(launcher).toBeFocused();
+});
+
+test("focus where no button is drawn: it goes back to what had it before the card", async ({ authedPage: page, testUser }) => {
+  await dueToday(page, testUser.id);
+  await arrive(page, 1360, "/jobs", "feedback-card");
+  const card = page.getByTestId("feedback-card");
+  const search = page.locator("main input:not([type=hidden])").first();
+  await search.focus();
+  await card.getByRole("button", { name: "Give feedback" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(card).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  await expect(search).toBeFocused();
+});
+
+test("the card is rounded, with a border and no shadow; the small button stays square", async ({ authedPage: page, testUser }) => {
+  await dueToday(page, testUser.id);
+  await arrive(page, 1360, "/tracker", "feedback-card");
+  const card = page.getByTestId("feedback-card");
+  const look = (el: Element) => {
+    const s = getComputedStyle(el);
+    return { radius: parseFloat(s.borderTopLeftRadius), border: s.borderTopStyle, width: parseFloat(s.borderTopWidth), shadow: s.boxShadow };
+  };
+  const panel = await card.evaluate(look);
+  expect(panel).toMatchObject({ radius: 14, border: "solid", shadow: "none" });
+  expect(panel.width, "a 1.5px border, which a browser may round to 1px").toBeGreaterThanOrEqual(1);
+  expect((await card.getByRole("button", { name: "Give feedback" }).evaluate(look)).radius).toBeGreaterThanOrEqual(22);
+  expect(await card.locator("h2").evaluate((el) => getComputedStyle(el).fontFamily)).toContain("Newsreader");
+  await card.getByRole("button", { name: "Give feedback" }).click();
+  expect((await card.getByRole("button", { name: "Send" }).evaluate(look)).radius).toBeGreaterThanOrEqual(22);
+  expect((await card.getByRole("textbox").evaluate(look)).radius).toBe(10);
+  await card.getByRole("button", { name: "Close" }).click();
+  expect((await page.getByTestId("feedback-launcher").evaluate(look)).radius).toBe(0);
 });
 
 test("settings shows neither", async ({ authedPage: page }) => {

@@ -18,6 +18,9 @@ import { feedbackButtonAllowedFor } from "@/lib/feedback-card/launcher";
  * list, and can be opened at any time with the small button. The apply is not reported by any apply button: the card asks the server (first-apply.ts) after each page,
  * until the answer is yes. An apply that leaves the person on the same page is therefore picked up on their next one.
  * ✕, "Not now" and the schedule: closing a card that opened by itself counts ("Not now" brings it back sooner); closing one you opened yourself changes nothing.
+ * A card that opened by itself starts with an invitation and shows the question after "Give feedback"; the small button goes straight to the question. Which step it is on
+ * is not stored. Focus: none is taken by a card opening itself; asking for the question moves it into the card; closing hands it back to the small button, or where that
+ * is not drawn, to whatever had it before the card.
  * The one exception to "the small button" is the job listings, where it is not drawn (launcher.ts); the card still opens by itself there.
  */
 export interface FeedbackCardProps {
@@ -41,10 +44,20 @@ function browserStorage(): CardStorage | null {
   }
 }
 
+/** What has focus now, or null where there is no document to ask. */
+function focused(): Element | null {
+  return typeof document === "undefined" ? null : document.activeElement;
+}
+
 export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardProps) {
   const pathname = usePathname();
   const allowed = feedbackCardAllowedFor(pathname);
   const [openedBy, setOpenedBy] = useState<"schedule" | "person" | null>(null);
+  const [step, setStep] = useState<"invite" | "question">("question");
+  const cardRef = useRef<HTMLDivElement>(null);
+  const launcherRef = useRef<HTMLButtonElement>(null);
+  // What the next render owes focus: into the card, or back out of it, and where it was before.
+  const focus = useRef<{ enter: boolean; giveBack: boolean; before: HTMLElement | null }>({ enter: false, giveBack: false, before: null });
   const [rating, setRating] = useState<number | null>(null);
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +76,11 @@ export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardP
     const storage = browserStorage();
     const now = Date.now();
     if (latest.current.open || !feedbackCardAllowedFor(path)) return;
-    if (canAutoOpen(storage, userId, now) && markShown(storage, userId, now)) queueMicrotask(() => setOpenedBy("schedule"));
+    if (canAutoOpen(storage, userId, now) && markShown(storage, userId, now))
+      queueMicrotask(() => {
+        setStep("invite");
+        setOpenedBy("schedule");
+      });
   }
 
   useEffect(() => {
@@ -90,7 +107,37 @@ export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardP
     // eslint-disable-next-line react-hooks/exhaustive-deps -- decided once per page: opening or closing the card must not decide again.
   }, [pathname, userId]);
 
+  useEffect(() => {
+    const owed = focus.current;
+    if (openedBy !== null) {
+      if (owed.enter && cardRef.current) {
+        owed.enter = false;
+        cardRef.current.focus();
+      }
+    } else if (owed.giveBack) {
+      owed.giveBack = false;
+      (launcherRef.current ?? (owed.before?.isConnected ? owed.before : null))?.focus();
+      owed.before = null;
+    }
+  }, [openedBy, step]);
+
+  /** Remembers an element outside the card as the place focus came from. */
+  function cameFrom(from: EventTarget | null) {
+    const element = from as HTMLElement | null;
+    if (element && element !== document.body && !cardRef.current?.contains(element)) focus.current.before = element;
+  }
+
+  /** The person asked for the question: show it and take them to it. */
+  function ask() {
+    cameFrom(focused());
+    focus.current.enter = true;
+    setStep("question");
+  }
+
   function close() {
+    const active = focused();
+    // Hand focus back if the card is holding it. After the question, which took focus, "nothing is holding it" counts too: a Send button that has just been disabled leaves it there.
+    focus.current.giveBack = Boolean(cardRef.current?.contains(active)) || (step === "question" && (typeof document !== "undefined" && (active === null || active === document.body)));
     setOpenedBy(null);
     setError(null);
   }
@@ -124,13 +171,21 @@ export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardP
   return (
     <FeedbackCardView
       open={openedBy !== null}
+      step={step}
+      cardRef={cardRef}
+      launcherRef={launcherRef}
       launcher={feedbackButtonAllowedFor(pathname)}
       layout={layout}
       rating={rating}
       comment={comment}
       error={error}
       pending={pending}
-      onOpen={() => setOpenedBy("person")}
+      onOpen={() => {
+        ask();
+        setOpenedBy("person");
+      }}
+      onGive={ask}
+      onFocusFrom={cameFrom}
       onClose={close}
       onNotNow={() => {
         if (openedBy === "schedule") snooze(browserStorage(), userId, Date.now());
