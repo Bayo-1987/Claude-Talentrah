@@ -38,8 +38,9 @@ describe("the cookie list", () => {
 });
 
 describe("the page's date", () => {
-  it("says it was last updated on December 23, 2026 (the day the feedback card's note was added), and not the old date", () => {
-    expect(html).toContain("December 23, 2026");
+  it("says it was last updated on December 24, 2026 (the day the feedback card's note was reworded), and not an older date", () => {
+    expect(html).toContain("Last updated December 24, 2026");
+    expect(html).not.toContain("December 23, 2026");
     expect(html).not.toContain("September 16, 2026");
   });
 });
