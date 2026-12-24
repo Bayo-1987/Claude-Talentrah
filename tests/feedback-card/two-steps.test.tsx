@@ -1,5 +1,6 @@
 /**
  * FEEDBACK-CARD-2: a card that opens by itself first invites (step A) and asks the question only after "Give feedback" (step B); the small button opens B directly.
+ * FEEDBACK-CARD-3: it opens from the first visit; being shown rests nothing; the small button is there while it rests.
  * Covered: the two steps, what "Not now", ✕ and Escape store from each, where focus goes, and that step A takes none. The controller and the view are real; React's
  * hooks, the pathname, the send action, window and document are the only fakes, and the two elements the card focuses stand in as objects on its refs.
  */
@@ -18,6 +19,7 @@ vi.mock("react", async (importOriginal) => {
     useState: (i: unknown) => current.current!.useState(i),
     useRef: (i: unknown) => current.current!.useRef(i),
     useEffect: (f: () => void | (() => void), d?: unknown[]) => current.current!.useEffect(f, d),
+    useLayoutEffect: (f: () => void | (() => void), d?: unknown[]) => current.current!.useEffect(f, d),
   };
 });
 vi.mock("next/navigation", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/navigation")>()), usePathname: () => h.path }));
@@ -74,10 +76,10 @@ afterEach(() => {
 type Ref = { current: unknown };
 type Props = { userId: string; layout: "seeker" | "employer" };
 
-/** A page load. `scheduled`: the third visit day, so the card opens by itself. */
-async function load({ scheduled = false, path = "/tracker" } = {}) {
+/** A page load. On its own the card opens by itself; `resting`: the person acted earlier, so only the button is there. */
+async function load({ resting = false, path = "/tracker" } = {}) {
   h.path = path;
-  if (scheduled) store.set(storageKey("user-a", "visit-days"), JSON.stringify(["2027-1-1", "2027-1-2"]));
+  if (resting) store.set(storageKey("user-a", "next-at"), String(NOW + DAY));
   const inst = new Inst();
   const props: Props = { userId: "user-a", layout: "seeker" };
   let out = await settle(inst, FeedbackCard, props);
@@ -103,14 +105,14 @@ const nextAt = () => Number(store.get(storageKey("user-a", "next-at")) ?? 0);
 
 describe("the two steps", () => {
   it("opening by itself shows step A: title, one line, 'Not now', 'Give feedback' and ✕, and no question yet", async () => {
-    const html = (await load({ scheduled: true })).html();
+    const html = (await load()).html();
     expect(isInvite(html)).toBe(true);
     for (const words of ["Help shape Talentrah", "Tell us how it&#x27;s working for you. It takes under a minute.", "Not now", 'aria-label="Close"']) expect(html).toContain(words);
     expect(html).not.toContain("How is Talentrah working for you?");
   });
 
   it("'Give feedback' turns it into step B, same title, Send waiting for a face", async () => {
-    const card = await load({ scheduled: true });
+    const card = await load();
     await card.act("onGive");
     const html = card.html();
     expect(isQuestion(html)).toBe(true);
@@ -121,19 +123,19 @@ describe("the two steps", () => {
   });
 
   it("the small button opens step B directly", async () => {
-    const card = await load();
+    const card = await load({ resting: true });
     await card.act("onOpen");
     expect(isQuestion(card.html())).toBe(true);
   });
 
-  it("the step is not stored: only the keys there already were", async () => {
-    const card = await load({ scheduled: true });
+  it("the step is not stored: only when the card may next appear", async () => {
+    const card = await load();
     await card.act("onGive");
-    expect([...store.keys()].sort()).toEqual([storageKey("user-a", "next-at"), storageKey("user-a", "visit-days")].sort());
+    expect([...store.keys()]).toEqual([storageKey("user-a", "next-at")]);
   });
 
-  it("after closing step B, the next scheduled opening starts at A again", async () => {
-    const card = await load({ scheduled: true });
+  it("after closing step B, the next opening by itself starts at A again", async () => {
+    const card = await load();
     await card.act("onGive");
     await card.act("onClose");
     vi.setSystemTime(NOW + 30 * DAY);
@@ -143,8 +145,8 @@ describe("the two steps", () => {
 
 describe("'Not now', ✕ and Escape, from both steps", () => {
   async function at(step: "A" | "B") {
-    const card = await load({ scheduled: true });
-    expect(nextAt()).toBe(NOW + 30 * DAY);
+    const card = await load();
+    expect(nextAt(), "shown, not resting").toBeLessThanOrEqual(NOW);
     if (step === "B") await card.act("onGive");
     return card;
   }
@@ -175,17 +177,17 @@ describe("'Not now', ✕ and Escape, from both steps", () => {
     expect(nextAt()).toBe(NOW + 30 * DAY);
   });
 
-  it("on a card the person opened, 'Not now' stores nothing", async () => {
-    const card = await load();
+  it("on a card opened from the button, 'Not now' rests it too", async () => {
+    const card = await load({ path: "/jobs/abc" });
     await card.act("onOpen");
     await card.act("onNotNow");
-    expect(nextAt()).toBe(0);
+    expect(nextAt()).toBeGreaterThanOrEqual(NOW + 14 * DAY);
   });
 });
 
 describe("focus", () => {
   it("is not taken when the card opens by itself", async () => {
-    const card = await load({ scheduled: true });
+    const card = await load();
     const panel = element("card");
     card.ref("cardRef").current = panel;
     await card.rerender();
@@ -194,7 +196,7 @@ describe("focus", () => {
   });
 
   it("moves into step B on 'Give feedback', once", async () => {
-    const card = await load({ scheduled: true });
+    const card = await load();
     const panel = element("card");
     card.ref("cardRef").current = panel;
     await card.act("onGive");
@@ -203,7 +205,7 @@ describe("focus", () => {
   });
 
   it("moves into step B from the small button", async () => {
-    const card = await load();
+    const card = await load({ resting: true });
     const panel = element("card");
     card.ref("cardRef").current = panel;
     await card.act("onOpen");
@@ -211,7 +213,7 @@ describe("focus", () => {
   });
 
   it.each(["onClose", "onNotNow"])("%s on step B returns it to the Feedback button", async (how) => {
-    const card = await load();
+    const card = await load({ resting: true });
     const panel = element("card");
     const button = element("launcher");
     card.ref("cardRef").current = panel;
@@ -222,7 +224,7 @@ describe("focus", () => {
   });
 
   it("a sent answer returns it too, also when the disabled Send button had dropped it", async () => {
-    const card = await load();
+    const card = await load({ resting: true });
     const button = element("launcher");
     card.ref("cardRef").current = element("card");
     card.ref("launcherRef").current = button;
@@ -234,7 +236,7 @@ describe("focus", () => {
   });
 
   it.each(["onClose", "onNotNow"])("%s on step A, with focus inside it, returns it to the Feedback button", async (how) => {
-    const card = await load({ scheduled: true });
+    const card = await load();
     const inner = { name: "a control in the card" };
     const button = element("launcher");
     card.ref("cardRef").current = element("card", [inner]);
@@ -245,7 +247,7 @@ describe("focus", () => {
   });
 
   it.each(["onClose", "onNotNow"])("%s on step A leaves focus alone when the card never had it", async (how) => {
-    const card = await load({ scheduled: true });
+    const card = await load();
     const field = element("a field on the page");
     const button = element("launcher");
     card.ref("cardRef").current = element("card");
@@ -257,7 +259,7 @@ describe("focus", () => {
   });
 
   it("where no button is drawn (the job listings), it goes back to what had it before the card", async () => {
-    const card = await load({ scheduled: true, path: "/jobs" });
+    const card = await load({ path: "/jobs" });
     const field = element("the search box");
     const give = { name: "Give feedback" };
     card.ref("cardRef").current = element("card", [give]);
@@ -272,7 +274,7 @@ describe("focus", () => {
   });
 
   it("where no button is drawn and that element has gone, nothing is focused", async () => {
-    const card = await load({ scheduled: true, path: "/jobs" });
+    const card = await load({ path: "/jobs" });
     const gone = element("removed");
     const give = { name: "Give feedback" };
     card.ref("cardRef").current = element("card", [give]);

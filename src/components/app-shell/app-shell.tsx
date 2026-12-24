@@ -263,7 +263,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
         nothing when it mounts after hydration) and sits last in DOM order, so the skip link stays the first Tab stop. Lazy and client-only; see src/components/pwa/install-strip.tsx.
       */}
       <InstallStripLazy />
-      <FeedbackCardLazy enabled={feedbackCardOn} userId={session.user.id} layout="seeker" askApply={!isMember} />
+      <FeedbackCardLazy enabled={feedbackCardOn} userId={session.user.id} layout="seeker" />
       {/*
         The first-visit hint, gated on the SERVER rather than in the client.
 

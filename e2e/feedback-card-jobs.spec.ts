@@ -1,5 +1,5 @@
 /**
- * FEEDBACK-WIDGET-1 item 3 in a real browser: no floating "Feedback" button on the job listings, the card still opens there by itself, and with it closed nothing
+ * FEEDBACK-WIDGET-1 item 3 in a real browser: no floating "Feedback" button on the job listings, the card still opens there by itself (FEEDBACK-CARD-3: from the first visit), and with it closed nothing
  * stands on a job card's buttons. The spec switches the `feedback_card` flag on for its own run and puts it back (playwright.config.ts: one spec at a time).
  */
 import { randomUUID } from "node:crypto";
@@ -58,6 +58,10 @@ test.afterAll(async () => {
 type Box = { x: number; y: number; width: number; height: number };
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
+/** The person has acted, so the card is resting and only the button (where there is one) is drawn. */
+const resting = (page: Page, userId: string) =>
+  page.addInitScript((id) => localStorage.setItem(`talentrah:feedback-card:${id}:next-at`, String(Date.now() + 86_400_000)), userId);
+
 async function arrive(page: Page, width: number, path = "/jobs") {
   await page.addInitScript(() => localStorage.setItem("talentrah-cookie-consent", "accepted"));
   await page.setViewportSize({ width, height: 800 });
@@ -66,7 +70,8 @@ async function arrive(page: Page, width: number, path = "/jobs") {
 }
 
 for (const path of ["/jobs", "/jobs?tab=external", "/jobs/remote", "/jobs/in/lagos", "/jobs/remote/nigeria"]) {
-  test(`${path}: no floating button at 390 or 1360`, async ({ authedPage: page }) => {
+  test(`${path}: no floating button at 390 or 1360`, async ({ authedPage: page, testUser }) => {
+    await resting(page, testUser.id);
     // The control: the widget is on and drawn elsewhere, so an empty listing below is the rule and not a widget that never loaded.
     await arrive(page, 390, "/tracker");
     await expect(page.getByTestId("feedback-launcher")).toBeVisible();
@@ -113,8 +118,7 @@ async function sweep(page: Page) {
 }
 
 for (const width of [390, 1360]) {
-  test(`${width}: the card still opens by itself on /jobs, clear of Farah`, async ({ authedPage: page, testUser }) => {
-    await page.addInitScript((id) => localStorage.setItem(`talentrah:feedback-card:${id}:visit-days`, JSON.stringify(["2026-1-1", "2026-1-2"])), testUser.id);
+  test(`${width}: the card still opens by itself on /jobs, clear of Farah`, async ({ authedPage: page }) => {
     await arrive(page, width);
     const card = page.getByTestId("feedback-card");
     await expect(card).toBeVisible();
@@ -134,8 +138,8 @@ for (const width of [390, 1360]) {
       const { error } = await admin.from("profiles").update({ farah_hint_dismissed_at: null }).eq("id", testUser.id);
       if (error) throw new Error(`reset hint: ${error.message}`);
     };
-    // The card has had its turn (cap running): the ordinary state of the listings.
-    await page.addInitScript((id) => localStorage.setItem(`talentrah:feedback-card:${id}:next-at`, String(Date.now() + 86_400_000)), testUser.id);
+    // The person has acted (card resting): the ordinary state of the listings.
+    await resting(page, testUser.id);
     const results: Record<string, Awaited<ReturnType<typeof sweep>>> = {};
     for (const [name, flag] of [["widget on", true], ["widget off", false]] as const) {
       await setFlag(flag);
