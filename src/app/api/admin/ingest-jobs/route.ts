@@ -8,7 +8,8 @@ import {
 import { requireAdminSecret, requireCronSecret, internalError } from "@/lib/api/admin-auth";
 import { sendProactiveMatchAlerts } from "@/lib/notifications/proactive-match-alert/send";
 import { runMatchScoreRefreshJob } from "@/lib/matching/refresh-job";
-import { runPostIngestRefresh } from "@/lib/matching/post-ingest-refresh";
+import { redactError, runPostIngestRefresh } from "@/lib/matching/post-ingest-refresh";
+import { STALE_SWEEP_LATEST_ROUTE_MS, STALE_SWEEP_MAX_MS } from "@/lib/jobs/stale-sweep-limits";
 
 /** Literal on purpose (Next reads it statically): the Hobby maximum, valid on every plan. tests/matching/post-ingest-refresh-limits.test.ts pins it against the refresh's self-stop. */
 export const maxDuration = 300;
@@ -108,15 +109,36 @@ async function runAndRespond(trigger: "cron" | "manual") {
      * "open"` for anything it sees), just a pointless close-then-reopen on
      * every row this run refreshes.
      */
-    let staleSweep: { closed: number; error?: string };
+    let staleSweep: { closed: number; error?: string; remaining?: number };
     try {
-      const swept = await closeStaleExternalPostings();
+      // Batched and time-boxed (see stale-sweep-limits): what does not fit is left, still eligible, for the next run.
+      const sweepStartedAtMs = Date.now();
+      const swept = await closeStaleExternalPostings(undefined, {
+        shouldStop: () => Date.now() - sweepStartedAtMs >= STALE_SWEEP_MAX_MS || Date.now() - routeStartedAtMs >= STALE_SWEEP_LATEST_ROUTE_MS,
+      });
       staleSweep = { closed: swept.closed };
       if (swept.closed > 0) {
+        // The ids only when there are few: thousands would be one log line the platform cuts off. A bulk close is listed by its closed_at instead.
         console.log(
-          `[job-expiry] closed ${swept.closed} external posting(s) not re-confirmed by any ` +
-            `source in over ${EXTERNAL_STALE_AFTER_HOURS}h: ${swept.ids.join(", ")}`,
+          `[job-expiry] closed ${swept.closed} external posting(s) not re-confirmed by any source in over ` +
+            `${EXTERNAL_STALE_AFTER_HOURS}h, or manual imports past their expiry${swept.closed <= 200 ? `: ${swept.ids.join(", ")}` : ""}`,
         );
+      }
+      for (const failure of swept.failures ?? []) {
+        console.error(
+          `[job-expiry] stale-external sweep FAILED: the ${failure.update} update stopped after closing ${failure.closedBefore}: ${failure.message}`,
+        );
+      }
+      if (swept.failures) {
+        // This response is printed into a public Actions log, so ids in a database message are taken out.
+        staleSweep.error = swept.failures.map((failure) => `${failure.update}: ${redactError(failure.message)}`).join("; ");
+      }
+      if (swept.stoppedEarly) {
+        console.log(
+          `[job-expiry] stale-external sweep stopped at its time budget after closing ${swept.closed}; ` +
+            `${swept.remaining ?? "an unknown number"} still eligible, left for the next run`,
+        );
+        if (swept.remaining !== undefined) staleSweep.remaining = swept.remaining;
       }
     } catch (err) {
       staleSweep = { closed: 0, error: err instanceof Error ? err.message : String(err) };
