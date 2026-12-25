@@ -23,6 +23,7 @@ import { ClosingNotice } from "@/components/jobs/closing-notice";
 import { JOB_PAGE_ACTIONS_CLASS } from "@/lib/jobs/action-row-classes";
 import { formatSalary } from "@/lib/jobs/format-salary";
 import { relevantJobLandingLinks } from "@/lib/seo/landing-page-links";
+import { cachedJobLandingLinks } from "@/lib/seo/public-jobs-cache";
 import { skillsOf } from "@/lib/jobs/skill-facet";
 import { computeAndStoreMatchScores } from "@/lib/matching/compute-and-store";
 import { MatchBreakdown } from "@/components/jobs/match-breakdown";
@@ -302,10 +303,10 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
         })
       : Promise.resolve(),
     // Backlink to whichever SEO landing pages (src/lib/seo/landing-pages.ts)
-    // THIS job actually belongs to, and only while each is currently live —
+    // THIS job actually belongs to, and only while each was live within the last 10 minutes —
     // "explore more" closes the loop the landing pages open, without ever
     // linking to a category that would 404.
-    relevantJobLandingLinks(supabase, job),
+    relevantJobLandingLinks(cachedJobLandingLinks, job),
   ]);
 
   /*

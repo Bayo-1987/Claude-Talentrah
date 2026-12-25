@@ -38,6 +38,9 @@ type Client = SupabaseClient<Database>;
  * two calls to the SAME loader, with real rows opened and closed on the
  * live database between them, return different totals — nothing in this
  * file could do that if a build-time or memoized value were involved.
+ *
+ * ONE CALLER CACHES, outside this file: the signed-out /jobs preview reads
+ * loadOpenJobsPreview through public-jobs-cache.ts, for 10 minutes.
  */
 const PAGE_LIMIT = 30;
 
@@ -348,8 +351,9 @@ export async function loadOpenScholarshipsPreview(
  * ONE query returns both the rows and `total` (`count: "exact"` with a range), so they are the same
  * snapshot. `total` counts every fresh open listing, not the six returned.
  *
- * NOT cached, per this file's own rule above: a fresh query every call, and the page that calls it is
- * dynamically rendered (asserted from the response headers in e2e/jobs-tracker-public-landing.spec.ts).
+ * This function issues a fresh query every call, per this file's own rule above; its page reads it through
+ * public-jobs-cache.ts, so a visitor may see rows up to 10 minutes old. The page stays dynamically rendered
+ * (asserted from the response headers in e2e/jobs-tracker-public-landing.spec.ts).
  */
 const JOB_PREVIEW_COLUMNS = "id, title, company_name, location, work_type, source_type, posted_at, import_feed_id";
 

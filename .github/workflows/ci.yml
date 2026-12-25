@@ -684,6 +684,9 @@ jobs:
           LLM_PROVIDER: stub
           # Same value as the Build step: see there.
           NEXT_PUBLIC_SITE_URL: https://www.talentrah.com
+          # PUBLIC-JOBS-CACHE: signed-out /jobs is held for 10 minutes in production. jobs-tracker-public-landing-data.spec.ts inserts postings and expects
+          # them on that page, so this job's server holds it for 1 second. It can only shorten (src/lib/seo/public-jobs-cache.ts).
+          PUBLIC_JOBS_CACHE_SECONDS: "1"
         run: npm run start &
 
       - name: Wait for app to respond
