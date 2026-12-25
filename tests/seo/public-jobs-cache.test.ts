@@ -7,7 +7,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { cachedJobLandingLinks, cachedOpenJobsPreview, PUBLIC_JOBS_CACHE_SECONDS } from "@/lib/seo/public-jobs-cache";
+import { cachedJobLandingLinks, cachedOpenJobsPreview, publicJobsCacheSeconds, PUBLIC_JOBS_CACHE_SECONDS } from "@/lib/seo/public-jobs-cache";
 import { liveJobLandingLinks, relevantJobLandingLinks } from "@/lib/seo/landing-page-links";
 import { loadOpenJobsPreview } from "@/lib/seo/landing-page-data";
 import { createPublicReadClient } from "@/lib/supabase/public-read";
@@ -154,5 +154,56 @@ describe("one job's links, through the cache", () => {
     expect(vi.mocked(console.error).mock.calls.map((c) => String(c[0]))).toEqual(["[seo] landing links unavailable: canceling statement due to statement timeout"]);
     db.failing = false;
     await expect(linksFor("remote", "Lagos, Nigeria")).resolves.toEqual(["/jobs/remote", "/jobs/remote/nigeria", "/jobs/in/lagos"]);
+  });
+});
+
+describe("PUBLIC_JOBS_CACHE_SECONDS in the environment can only shorten the 10 minutes", () => {
+  const setting = (value: string | undefined) => vi.stubEnv("PUBLIC_JOBS_CACHE_SECONDS", value as string);
+
+  it.each([["1", 1], ["2", 2], ["599", 599], ["600", 600]])("a whole number from 1 to 600 is used: %s", (raw, seconds) => {
+    setting(raw);
+    expect(publicJobsCacheSeconds()).toBe(seconds);
+  });
+
+  it.each([undefined, "", "0", "601", "999", "1000", "86400", "-1", "1.5", "0.5", "1e2", "0x10", "01", " 1", "1 ", "1s", "abc", "Infinity", "NaN", "true"])("anything else means 600: %j", (raw) => {
+    setting(raw);
+    expect(publicJobsCacheSeconds()).toBe(600);
+  });
+
+  describe.each([
+    ["category counts", "counts" as const, links, () => { db.counts = counts({ remote_count: 30 }); }],
+    ["open-jobs preview", "preview" as const, () => preview(), () => { db.total = 77; }],
+  ])("%s with 1", (_name, kind, read, change) => {
+    it("the AGE LIMIT is 1 second: held just under it, the new answer just over it", async () => {
+      setting("1");
+      const first = await read();
+      change();
+      atSecond(0.9);
+      await expect(read()).resolves.toEqual(first);
+      atSecond(1.1);
+      await expect(read()).resolves.not.toEqual(first);
+      expect(db.of(kind)).toBe(2);
+    });
+
+    it("the REVALIDATE time is 1 second too: the refreshed entry is stored, so the next call inside a second runs no query", async () => {
+      setting("1");
+      await read();
+      atSecond(2);
+      await read();
+      atSecond(2.5);
+      await read();
+      expect(db.of(kind)).toBe(2);
+    });
+
+    it("a longer setting cannot lengthen it: 3600 still queries after 10 minutes", async () => {
+      setting("3600");
+      await read();
+      atSecond(599);
+      await read();
+      expect(db.of(kind)).toBe(1);
+      atSecond(601);
+      await read();
+      expect(db.of(kind)).toBe(2);
+    });
   });
 });

@@ -17,12 +17,22 @@ import { loadOpenJobsPreview, type OpenJobsPreviewResult } from "./landing-page-
 export const PUBLIC_JOBS_CACHE_SECONDS = 600;
 
 /**
+ * How long a read is held. The environment variable PUBLIC_JOBS_CACHE_SECONDS can only SHORTEN it: a whole number from 1 to 600 is used, anything else (and
+ * unset) is 600. It exists for CI's browser job, which sets 1 so that a spec which inserts a posting sees it on the page.
+ */
+export function publicJobsCacheSeconds(): number {
+  const raw = process.env.PUBLIC_JOBS_CACHE_SECONDS ?? "";
+  const seconds = /^[1-9][0-9]{0,2}$/.test(raw) ? Number(raw) : PUBLIC_JOBS_CACHE_SECONDS;
+  return Math.min(seconds, PUBLIC_JOBS_CACHE_SECONDS);
+}
+
+/**
  * `unstable_cache`, plus a hard age limit.
  *
  * On its own, `unstable_cache` hands an expired entry to the request that finds it and refreshes it behind that request, keeping the old one if the refresh
  * fails. So its `revalidate` is not a limit on age: the first visitor after a quiet night would be shown last night's listings, closed ones included, and
  * a failing database would leave them up. Each entry therefore records when it was read, and one older than 10 minutes is never returned: the request
- * reads live instead, and a failure reaches the caller like any other (no links, or no preview).
+ * reads live instead, and a failure reaches the caller like any other (no links, or no preview). "10 minutes" is publicJobsCacheSeconds(), for both limits.
  *
  * `inFlight` is not a cache. It lets that live read and Next's background refresh, which start together, be ONE query. A failed read is never stored.
  */
@@ -41,8 +51,9 @@ function sharedForTenMinutes<A extends unknown[], T>(name: string, read: (...arg
   };
   return async (...args) => {
     // Built per call, so that nothing touches `next/cache` when this module is only imported.
-    let entry = await unstable_cache(stamped, ["public-jobs", name], { revalidate: PUBLIC_JOBS_CACHE_SECONDS })(...args);
-    if (Date.now() - entry.readAt > PUBLIC_JOBS_CACHE_SECONDS * 1000) entry = await stamped(...args);
+    const seconds = publicJobsCacheSeconds();
+    let entry = await unstable_cache(stamped, ["public-jobs", name], { revalidate: seconds })(...args);
+    if (Date.now() - entry.readAt > seconds * 1000) entry = await stamped(...args);
     return entry.value;
   };
 }
