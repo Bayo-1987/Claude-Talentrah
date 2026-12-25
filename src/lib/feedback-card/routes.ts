@@ -2,8 +2,9 @@
  * Where the feedback card may stand (FEEDBACK-WIDGET-1). Client-safe and pure: no window, no storage, no request.
  *
  * It stays away from anything where a corner card could get in the way of something that matters: signing in, paying and payment returns, forms being filled in, settings
- * and account deletion, the admin area, marketing and legal pages, and a job's own page. Marketing and auth pages have no signed-in shell, so the card is never mounted
- * there anyway; they are listed so that moving a page into a shell does not quietly bring the card with it.
+ * and account deletion, the admin area, and marketing and legal pages. Marketing and auth pages have no signed-in shell, so the card is never mounted there anyway; they
+ * are listed so that moving a page into a shell does not quietly bring the card with it. A job's own page is allowed (FEEDBACK-CARD-3); what the card may do there by
+ * itself is placement.ts's job.
  */
 
 /** Exact paths. */
@@ -46,8 +47,6 @@ const DENIED_PATTERNS: readonly RegExp[] = [
   /^\/legal(\/|$)/,
   /^\/extend-posting\//,
   /^\/interviews\//,
-  // A job's own page, not the listings that sit beside it (/jobs/remote, /jobs/in/<city>, /jobs/remote/<country>).
-  /^\/jobs\/(?!remote$|in$)[^/]+$/,
   /^\/employer\/jobs\/[^/]+\/(edit|delete)$/,
   /^\/employer\/jobs\/[^/]+\/applicants\/[^/]+\/(message|schedule)$/,
 ];
@@ -61,6 +60,18 @@ function comparable(pathname: string): string {
     // malformed percent sequence: judged as written
   }
   return path.replace(/\/+$/, "") || "/";
+}
+
+/** The signed-in job listings themselves, not the pages under them. */
+export function isJobListPath(pathname: string | null | undefined): boolean {
+  return Boolean(pathname) && comparable(pathname!) === "/jobs";
+}
+
+/** A job's own page, not the listings that sit beside it (/jobs, /jobs/remote, /jobs/in/<city>, /jobs/remote/<country>). */
+const JOB_DETAIL = /^\/jobs\/(?!remote$|in$)[^/]+$/;
+
+export function isJobDetailPath(pathname: string | null | undefined): boolean {
+  return Boolean(pathname) && JOB_DETAIL.test(comparable(pathname!));
 }
 
 /** Whether the card may appear on this path. An unknown path is refused: a card that cannot tell where it is stays away. */

@@ -1,6 +1,6 @@
-/** FEEDBACK-WIDGET-1: the card never shows on auth, payment, form, settings, admin or marketing pages, or on a job's own page. */
+/** FEEDBACK-WIDGET-1: the card never shows on auth, payment, form, settings, admin or marketing pages. FEEDBACK-CARD-3: a job's own page is allowed. */
 import { describe, expect, it } from "vitest";
-import { feedbackCardAllowedFor, routeForStorage } from "@/lib/feedback-card/routes";
+import { feedbackCardAllowedFor, isJobDetailPath, routeForStorage } from "@/lib/feedback-card/routes";
 
 const DENIED = [
   // never mounted anyway; held here too
@@ -14,14 +14,14 @@ const DENIED = [
   "/resume-builder/new", "/resume-builder/edit", "/tailor", "/mentorship/apply", "/talent-directory/verify", "/interviews/offer-1",
   "/employer/onboarding", "/employer/claim", "/employer/profile", "/employer/jobs/new", "/employer/campaigns/new",
   "/employer/jobs/j1/edit", "/employer/jobs/j1/delete", "/employer/jobs/j1/applicants/a1/message", "/employer/jobs/j1/applicants/a1/schedule",
-  // a job's own page
-  "/jobs/8d1f6a52-0000-0000-0000-000000000001", "/jobs/abc",
 ];
 
 const ALLOWED = [
   "/jobs", "/jobs/remote", "/jobs/remote/nigeria", "/jobs/in/lagos", "/tracker", "/tracker/a1/sent", "/resume-builder", "/refer", "/mentorship",
   "/mentorship/sessions", "/scholarships", "/auto-apply", "/employer/jobs", "/employer/jobs/j1/applicants", "/employer/analytics",
   "/employer/campaigns", "/employer/talent-directory",
+  // a job's own page (FEEDBACK-CARD-3)
+  "/jobs/8d1f6a52-0000-0000-0000-000000000001", "/jobs/abc",
 ];
 
 describe("the deny list", () => {
@@ -33,12 +33,22 @@ describe("the deny list", () => {
     expect(feedbackCardAllowedFor(path)).toBe(true);
   });
 
-  it.each(["/billing/", "/settings?tab=x", "/jobs/abc#top", "/billing/%63allback", "/tailor/"])("%s: the router's own spellings are still denied", (path) => {
+  it.each(["/billing/", "/settings?tab=x", "/billing/%63allback", "/tailor/"])("%s: the router's own spellings are still denied", (path) => {
     expect(feedbackCardAllowedFor(path)).toBe(false);
   });
 
   it.each([null, undefined, ""])("an unknown path (%s) is not shown: a card that cannot tell where it is stays away", (path) => {
     expect(feedbackCardAllowedFor(path as never)).toBe(false);
+  });
+});
+
+describe("which page is a job's own page", () => {
+  it.each(["/jobs/abc", "/jobs/8d1f6a52-0000-0000-0000-000000000001/", "/jobs/abc?from=feed", "/jobs/remoteness", "/jobs/inbox"])("%s is", (path) => {
+    expect(isJobDetailPath(path)).toBe(true);
+  });
+
+  it.each(["/jobs", "/jobs/", "/jobs?tab=external", "/jobs/remote", "/jobs/remote/nigeria", "/jobs/in", "/jobs/in/lagos", "/jobs/%72emote", "/employer/jobs/j1", "/tracker", null])("%s is not", (path) => {
+    expect(isJobDetailPath(path)).toBe(false);
   });
 });
 

@@ -635,6 +635,8 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
           </>
         ) : (
           <>
+        {/* Save and every form of Apply, marked so the feedback card never opens by itself on top of them (lib/feedback-card/placement.ts). `contents`: no box, the row lays out as before. */}
+        <div className="contents" data-apply-or-save="">
         <form action={toggleSaveAction.bind(null, job.id)}>
           <button type="submit" className={buttonClasses("secondary", "sm")}>
             {isSaved ? "Saved — remove" : "Save"}
@@ -734,6 +736,7 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
             </Button>
           </form>
         )}
+        </div>
 
         <Link href={`/tailor?jobId=${job.id}`} className={buttonClasses("text", "sm", "no-underline")}>
           Tailor my resume for this

@@ -1,12 +1,12 @@
 "use client";
 
-import { startTransition, useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { isPhoneWidth } from "@/lib/farah/launcher-rules";
 import { submitFeedbackCardAction } from "@/lib/feedback-card/actions";
-import { checkFirstApplyAction } from "@/lib/feedback-card/first-apply";
+import { coversPage, isTypingField, mayOpenByItself, opensOverPage } from "@/lib/feedback-card/placement";
 import { feedbackCardAllowedFor } from "@/lib/feedback-card/routes";
-import { applyRecorded, canAutoOpen, markAnswered, markShown, recordApply, recordVisit, snooze, visitDaysReached, type CardStorage } from "@/lib/feedback-card/schedule";
+import { canAutoOpen, canRemember, forgetRetiredNotes, markAnswered, markClosed, snooze, type CardStorage } from "@/lib/feedback-card/schedule";
 import type { FeedbackCardResult } from "@/lib/feedback-card/types";
 import { FeedbackCardView } from "./feedback-card-view";
 import { feedbackButtonAllowedFor } from "@/lib/feedback-card/launcher";
@@ -14,20 +14,18 @@ import { feedbackButtonAllowedFor } from "@/lib/feedback-card/launcher";
 /**
  * The feedback card's behaviour (FEEDBACK-WIDGET-1). Mounted once per signed-in shell (through feedback-card-lazy.tsx), only when the `feedback_card` flag is on.
  *
- * It opens by itself on the third distinct visit day or after a job seeker's first apply, whichever comes first (schedule.ts), never on a page in routes.ts's deny
- * list, and can be opened at any time with the small button. The apply is not reported by any apply button: the card asks the server (first-apply.ts) after each page,
- * until the answer is yes. An apply that leaves the person on the same page is therefore picked up on their next one.
- * ✕, "Not now" and the schedule: closing a card that opened by itself counts ("Not now" brings it back sooner); closing one you opened yourself changes nothing.
+ * FEEDBACK-CARD-3: it opens by itself from the first visit and keeps opening until the person acts (schedule.ts): "Not now", ✕ or Escape, or an answer. Never on a page
+ * in routes.ts's deny list, and only where placement.ts says it stands on nothing. A card that opened by itself is decided again on every page, so it does not follow
+ * a person onto a page that would not have opened it. One the person has taken up ("Give feedback", or the small button) stays with them.
+ * On the job listings it opens over whatever is there (placement.ts), and one that opened by itself steps aside while something is being typed into.
  * A card that opened by itself starts with an invitation and shows the question after "Give feedback"; the small button goes straight to the question. Which step it is on
  * is not stored. Focus: none is taken by a card opening itself; asking for the question moves it into the card; closing hands it back to the small button, or where that
  * is not drawn, to whatever had it before the card.
- * The one exception to "the small button" is the job listings, where it is not drawn (launcher.ts); the card still opens by itself there.
+ * Where the small button is not drawn is launcher.ts's job (the job listings; the card still opens by itself there).
  */
 export interface FeedbackCardProps {
   userId: string;
   layout: "seeker" | "employer";
-  /** Job seekers only: whether to ask if they have applied. */
-  askApply?: boolean;
 }
 
 const ERRORS: Record<Extract<FeedbackCardResult, { ok: false }>["reason"], string> = {
@@ -49,11 +47,14 @@ function focused(): Element | null {
   return typeof document === "undefined" ? null : document.activeElement;
 }
 
-export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardProps) {
+export function FeedbackCard({ userId, layout }: FeedbackCardProps) {
   const pathname = usePathname();
   const allowed = feedbackCardAllowedFor(pathname);
-  const [openedBy, setOpenedBy] = useState<"schedule" | "person" | null>(null);
+  // "page": it opened by itself, for the page in `openFor`. "person": they asked for it.
+  const [openedBy, setOpenedBy] = useState<"page" | "person" | null>(null);
+  const [openFor, setOpenFor] = useState<string | null>(null);
   const [step, setStep] = useState<"invite" | "question">("question");
+  const [typing, setTyping] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
   // What the next render owes focus: into the card, or back out of it, and where it was before.
@@ -63,49 +64,64 @@ export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardP
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const sending = useRef(false);
-  const asking = useRef(false);
-  // For an answer that arrives later: the page the person is on by then, and whether they have opened the card themselves.
-  const latest = useRef({ pathname, open: false });
+  // Read by the page effect, which must not run again merely because the card opened or closed.
+  const latest = useRef(openedBy);
+  // A card that opened by itself shows only on the page it was decided for: on the next one it is away until that page has been judged.
+  const open = openedBy === "person" || (openedBy === "page" && openFor === pathname && !typing);
 
   useEffect(() => {
-    latest.current = { pathname, open: openedBy !== null };
-  }, [pathname, openedBy]);
-
-  /** Opens it for the schedule, if the page allows one and the cap does. Remembered BEFORE it opens: a card that could not record that it was shown would be shown on every page. */
-  function openBySchedule(path: string) {
-    const storage = browserStorage();
-    const now = Date.now();
-    if (latest.current.open || !feedbackCardAllowedFor(path)) return;
-    if (canAutoOpen(storage, userId, now) && markShown(storage, userId, now))
-      queueMicrotask(() => {
-        setStep("invite");
-        setOpenedBy("schedule");
-      });
-  }
+    latest.current = openedBy;
+  }, [openedBy]);
 
   useEffect(() => {
     const storage = browserStorage();
-    recordVisit(storage, userId, new Date());
-    if (visitDaysReached(storage, userId) || applyRecorded(storage, userId)) {
-      openBySchedule(pathname);
-      return;
-    }
-    if (!askApply || asking.current || !canAutoOpen(storage, userId, Date.now())) return;
-    asking.current = true;
-    startTransition(async () => {
-      try {
-        if ((await checkFirstApplyAction()).applied) {
-          recordApply(browserStorage(), userId);
-          openBySchedule(latest.current.pathname);
-        }
-      } catch {
-        // Nothing to tell the person: it is asked again on their next page.
-      } finally {
-        asking.current = false;
+    forgetRetiredNotes(storage, userId);
+    if (latest.current === "person") return;
+    let live = true;
+    // After the fonts, so that what is measured is where things will stay.
+    void Promise.resolve(typeof document === "undefined" ? undefined : document.fonts?.ready).then(() => {
+      if (!live || latest.current === "person") return;
+      const now = Date.now();
+      const may =
+        feedbackCardAllowedFor(pathname) &&
+        mayOpenByItself(pathname, window.innerWidth, typeof document === "undefined" ? undefined : document) &&
+        canAutoOpen(storage, userId, now) &&
+        canRemember(storage, userId, now);
+      if (!may) {
+        setOpenedBy(null);
+        return;
       }
+      // Already showing its invitation or nothing: either way it starts from the invitation.
+      setStep("invite");
+      setOpenFor(pathname);
+      setOpenedBy("page");
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- decided once per page: opening or closing the card must not decide again.
+    return () => {
+      live = false;
+    };
   }, [pathname, userId]);
+
+  // Drawn but not yet painted: one that opened by itself and would stand on something goes again, resting nothing.
+  useLayoutEffect(() => {
+    if (openedBy !== "page" || openFor !== pathname) return;
+    if (coversPage(cardRef.current, pathname, typeof document === "undefined" ? undefined : document)) setOpenedBy(null);
+  }, [openedBy, openFor, pathname]);
+
+  // Before paint, so that it is never drawn over a field already in use. Any field, wherever it is: a phone's keyboard moves a card pinned to the bottom up the page.
+  useLayoutEffect(() => {
+    if (openedBy !== "page" || typeof document === "undefined" || !opensOverPage(pathname)) return;
+    const see = (target: EventTarget | null) => setTyping(isTypingField(target, cardRef.current));
+    const into = (event: FocusEvent) => see(event.target);
+    const outOf = (event: FocusEvent) => see(event.relatedTarget);
+    see(document.activeElement);
+    document.addEventListener("focusin", into);
+    document.addEventListener("focusout", outOf);
+    return () => {
+      document.removeEventListener("focusin", into);
+      document.removeEventListener("focusout", outOf);
+      setTyping(false);
+    };
+  }, [openedBy, pathname]);
 
   useEffect(() => {
     const owed = focus.current;
@@ -127,11 +143,14 @@ export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardP
     if (element && element !== document.body && !cardRef.current?.contains(element)) focus.current.before = element;
   }
 
-  /** The person asked for the question: show it and take them to it. */
+  /** The person asked for the question: show it and take them to it. From here the card is theirs, and stays with them. */
   function ask() {
     cameFrom(focused());
     focus.current.enter = true;
     setStep("question");
+    setOpenedBy("person");
+    // At once, not at the next effect: a page decision waiting on the fonts must not take it from them.
+    latest.current = "person";
   }
 
   function close() {
@@ -139,6 +158,7 @@ export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardP
     // Hand focus back if the card is holding it. After the question, which took focus, "nothing is holding it" counts too: a Send button that has just been disabled leaves it there.
     focus.current.giveBack = Boolean(cardRef.current?.contains(active)) || (step === "question" && (typeof document !== "undefined" && (active === null || active === document.body)));
     setOpenedBy(null);
+    latest.current = null;
     setError(null);
   }
 
@@ -170,7 +190,7 @@ export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardP
 
   return (
     <FeedbackCardView
-      open={openedBy !== null}
+      open={open}
       step={step}
       cardRef={cardRef}
       launcherRef={launcherRef}
@@ -180,15 +200,15 @@ export function FeedbackCard({ userId, layout, askApply = false }: FeedbackCardP
       comment={comment}
       error={error}
       pending={pending}
-      onOpen={() => {
-        ask();
-        setOpenedBy("person");
-      }}
+      onOpen={ask}
       onGive={ask}
       onFocusFrom={cameFrom}
-      onClose={close}
+      onClose={() => {
+        markClosed(browserStorage(), userId, Date.now());
+        close();
+      }}
       onNotNow={() => {
-        if (openedBy === "schedule") snooze(browserStorage(), userId, Date.now());
+        snooze(browserStorage(), userId, Date.now());
         close();
       }}
       onRate={setRating}

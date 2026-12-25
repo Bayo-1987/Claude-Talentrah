@@ -1,5 +1,5 @@
 /** FEEDBACK-WIDGET-1: the flag row, the privacy wording, the two mount points, and nothing changed in the existing feedback feature's write path. */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -70,9 +70,35 @@ describe("where the card is mounted", () => {
   });
 });
 
-describe("the first-apply question", () => {
-  it("is asked for seekers only: not organisation members, and not in the employer layout", () => {
-    expect(read("src/components/app-shell/app-shell.tsx")).toMatch(/<FeedbackCardLazy[^>]*askApply=\{!isMember\}/);
-    expect(read("src/app/employer/layout.tsx")).not.toContain("askApply={");
+describe("the retired triggers", () => {
+  it("the first-apply question, its start date and its prop are gone", () => {
+    for (const gone of ["src/lib/feedback-card/first-apply.ts", "src/lib/feedback-card/start-date.ts"]) expect(existsSync(join(ROOT, gone)), gone).toBe(false);
+    for (const f of walk("src").filter((n) => /\.tsx?$/.test(n))) expect(read(f), f).not.toMatch(/askApply|checkFirstApplyAction|recordVisit|visitDaysReached/);
+  });
+});
+
+describe("the job page", () => {
+  it("marks Save and every form of Apply, which the card must not stand on, and nothing after them", () => {
+    const page = read("src/app/(app)/jobs/[id]/page.tsx");
+    const from = page.indexOf('<div className="contents" data-apply-or-save="">');
+    const to = page.indexOf("href={`/tailor?jobId=");
+    expect(from).toBeGreaterThan(-1);
+    const marked = page.slice(from, to);
+    for (const inside of ["toggleSaveAction.bind", "applyInAppAction.bind", "<ScreeningGateApply", "Apply on company site", "<ApplyByEmailLink", "<ApplyOnCompanySite", "markAppliedExternallyAction.bind", "Add a resume to apply"]) {
+      expect(marked, inside).toContain(inside);
+    }
+    expect(marked).toMatch(/<\/div>\s*<Link\s*$/);
+  });
+});
+
+describe("the Data & Cookie Notice", () => {
+  it("says the card keeps only when it may next appear, under the account's ID", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { default: Page } = await import("@/app/legal/data-cookie-notice/page");
+    const { createElement } = await import("react");
+    const text = renderToStaticMarkup(createElement(Page)).replace(/<[^>]+>/g, "").replace(/\s+/g, " ").replace(/&#x27;|’/g, "'");
+    expect(text).toContain(
+      "talentrah:feedback-card — for the short feedback card: when the card may next appear. The full name of each note also carries your account's ID, so two people sharing a browser are kept apart.",
+    );
   });
 });
