@@ -101,23 +101,35 @@ function matchesIlikePattern(value: string | null, pattern: string): boolean {
 }
 
 /**
+ * Whether ANY link below could apply to this job: the remote and remote-by-country links need a remote job, the city links need a location naming a tracked
+ * city. A job that can get none asks the database nothing.
+ */
+function canHaveLandingLink(job: Pick<Tables<"job_postings">, "work_type" | "location">): boolean {
+  return job.work_type === "remote" || CITY_LANDING_PAGES.some((c) => c.locationPatterns.some((p) => matchesIlikePattern(job.location, p)));
+}
+
+/**
  * The subset of liveJobLandingLinks that actually applies to ONE job — for
  * the "explore more" backlink on /jobs/[id]. A job's own detail page should
  * only ever link to "Remote jobs" if IT is remote, and to "Jobs in Lagos"
  * if its own location actually says Lagos — not the full list of whatever
  * else happens to be live, which would be a link to unrelated content
  * dressed up as "related".
+ *
+ * `source` is where the live categories come from: a client, to read them now, or a loader (the job page passes the 10-minute shared one,
+ * public-jobs-cache.ts).
  */
 export async function relevantJobLandingLinks(
-  supabase: SupabaseServerClient,
+  source: SupabaseServerClient | (() => Promise<LandingLinkWithCount[]>),
   job: Pick<Tables<"job_postings">, "work_type" | "location" | "external_source">,
 ): Promise<LandingLink[]> {
   // These links are decoration on a page that is otherwise fine, so ANY failure (an error answer such as a statement timeout, an empty-message error, a rejected call) is "no links" plus one log line,
   // never a thrown error: this call sits in the job page's Promise.all, and a throw here took the whole page down (production, 18, 19 and 21 Nov). The landing pages call
   // liveJobLandingLinks directly and keep throwing, because they must not show wrong counts.
+  if (!canHaveLandingLink(job)) return [];
   let all: LandingLinkWithCount[];
   try {
-    all = await liveJobLandingLinks(supabase);
+    all = await (typeof source === "function" ? source() : liveJobLandingLinks(source));
   } catch (e) {
     console.error(`[seo] landing links unavailable: ${e instanceof Error ? e.message : String(e)}`);
     return [];

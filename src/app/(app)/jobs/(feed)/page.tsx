@@ -69,8 +69,7 @@ import { fetchListablePending } from "@/lib/auto-apply/listable-pending";
 import { getViewerOrganizationIds } from "@/lib/employer/membership";
 import { logCountryDefaultEvent } from "@/lib/jobs/country-events";
 import { pageMetadata } from "@/lib/seo/site";
-import { liveJobLandingLinks } from "@/lib/seo/landing-page-links";
-import { loadOpenJobsPreview } from "@/lib/seo/landing-page-data";
+import { cachedJobLandingLinks, cachedOpenJobsPreview } from "@/lib/seo/public-jobs-cache";
 import { JobsPublicLanding } from "@/components/jobs/public-landing";
 
 /**
@@ -125,15 +124,12 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
    *
    * Failure degrades rather than throws: this page is in the sitemap on the promise of a real 200, so a
    * failed count or listing query hides its own block instead of 500ing, and is logged so a silently
-   * empty page is distinguishable from a quiet board. NOT cached — see landing-page-data.ts's own rule —
-   * and the page is dynamic because it reads the session cookie.
+   * empty page is distinguishable from a quiet board. Both reads are anonymous and shared across requests
+   * for 10 minutes (src/lib/seo/public-jobs-cache.ts); a failure is never held. The page itself is still
+   * dynamic because it reads the session cookie.
    */
   if (!(await getOptionalUser())) {
-    const publicClient = await createClient();
-    const [facetsResult, previewResult] = await Promise.allSettled([
-      liveJobLandingLinks(publicClient),
-      loadOpenJobsPreview(publicClient),
-    ]);
+    const [facetsResult, previewResult] = await Promise.allSettled([cachedJobLandingLinks(), cachedOpenJobsPreview()]);
     if (facetsResult.status === "rejected") {
       console.error("[jobs landing] could not load category counts:", facetsResult.reason);
     }
