@@ -9,8 +9,8 @@ import type { SavedEntry } from "@/lib/jobs/saved-set";
  *
  * Two kinds, both rendered from data the tracker already holds:
  *  - "closed": the posting closed or was removed. It says so, and it is NEVER offered Apply, Auto-Apply, Ask Farah or a
- *    match score: there is nothing left to apply to. It can be removed, and links to the original listing when there is
- *    one.
+ *    match score: there is nothing left to apply to. It can be removed, and nothing else: the stored listing link goes to
+ *    the employer's own site, which is a way to apply.
  *  - "manual": a job the user added to the tracker themselves. It points back at the tracker, where it is managed.
  *
  * Deliberately not JobCard: that card is built around an open posting (score, Apply, Ask Farah, Report, applicant
@@ -19,7 +19,7 @@ import type { SavedEntry } from "@/lib/jobs/saved-set";
 export function SavedEntryCard({ entry }: { entry: SavedEntry }) {
   const meta = [entry.companyName, entry.location].filter(Boolean).join(" · ");
   // A snapshot's url is whatever was stored: only ever link out to a real web address.
-  const href = entry.url && /^https?:\/\//i.test(entry.url) ? entry.url : null;
+  const href = entry.kind === "manual" && entry.url && /^https?:\/\//i.test(entry.url) ? entry.url : null;
 
   return (
     <BorderedCard data-testid="saved-entry-card" className="flex flex-col gap-3 p-5">

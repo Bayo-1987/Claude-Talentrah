@@ -5,7 +5,7 @@ import { getOptionalUser } from "@/lib/auth/require-user";
 import { buildJobPostingJsonLd } from "@/lib/seo/job-posting-jsonld";
 import { stripRedundantJobHeader } from "@/lib/seo/job-description-snippet";
 import { stripMarkdownToPlainText } from "@/lib/jobs/extract-jd";
-import { jobPostingStatusMessage } from "@/lib/jobs/posting-status-message";
+import { acceptsApplications, jobPostingStatusMessage } from "@/lib/jobs/posting-status-message";
 import { jobForRequest, siblingPostingsFor, supersededTargetFor } from "./job-for-request";
 import { isJobId } from "@/lib/jobs/job-id";
 import { buildJobPageTitle } from "@/lib/seo/job-page-title";
@@ -349,6 +349,8 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
   const hasBaseResume = user ? !baseResumeError && !!baseResume : null;
   const stage = application?.stage ?? null;
   const isSaved = stage === "saved";
+  // CLOSED-JOB-APPLY: a closed or removed posting keeps its status line, the "Applied" mark and the removal of a save, and offers no way to apply.
+  const canApply = acceptsApplications(job.status);
   const alreadyApplied =
     stage === "applied" || stage === "interviewing" || stage === "offer" || stage === "hired";
 
@@ -580,7 +582,7 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
         )}
       </div>
 
-      {applyLink === "recheck-failed" && (
+      {applyLink === "recheck-failed" && canApply && (
         <p role="status" className="text-[13px] font-semibold text-amber">
           {"That company's careers link isn't available right now."} Try again later, or ask the company how to apply.
         </p>
@@ -623,26 +625,32 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
             Create a free account to apply
           </Link>
         )}
-        {isExternal && job.external_url && (
-          <a
-            href={job.external_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={buttonClasses("secondary", "sm", "no-underline")}
-          >
-            View on company site
-          </a>
+        {canApply && (
+          <>
+          {isExternal && job.external_url && (
+            <a
+              href={job.external_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonClasses("secondary", "sm", "no-underline")}
+            >
+              View on company site
+            </a>
+          )}
+          </>
         )}
           </>
         ) : (
           <>
         {/* Save and every form of Apply, marked so the feedback card never opens by itself on top of them (lib/feedback-card/placement.ts). `contents`: no box, the row lays out as before. */}
         <div className="contents" data-apply-or-save="">
-        <form action={toggleSaveAction.bind(null, job.id)}>
-          <button type="submit" className={buttonClasses("secondary", "sm")}>
-            {isSaved ? "Saved — remove" : "Save"}
-          </button>
-        </form>
+        {(canApply || isSaved) && (
+          <form action={toggleSaveAction.bind(null, job.id)}>
+            <button type="submit" className={buttonClasses("secondary", "sm")}>
+              {isSaved ? "Saved — remove" : "Save"}
+            </button>
+          </form>
+        )}
 
         {alreadyApplied ? (
           <>
@@ -655,6 +663,8 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
               </span>
             )}
           </>
+        ) : !canApply ? (
+          null
         ) : isExternal ? (
           <>
             {job.external_url && (

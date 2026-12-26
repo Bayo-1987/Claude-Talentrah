@@ -143,7 +143,7 @@ describe("site 5: structured data", () => {
 
 describe("the scan: every guard-site query selects apply_link_kind, and each site asks the one helper", () => {
   const sites: Array<[string, string[]]> = [
-    ["src/lib/applications/actions.ts", ['.select("apply_email, apply_link_kind")', "takesApplicationsOffPlatform("]],
+    ["src/lib/applications/actions.ts", ['.select("apply_email, apply_link_kind, status")', "takesApplicationsOffPlatform("]],
     ["src/lib/auto-apply/queue.ts", ["import_feed_id, apply_email, apply_link_kind", "applyLinkKind: j.apply_link_kind", "takesApplicationsOffPlatform("]],
     ["src/lib/auto-apply/listable-pending.ts", ["job_postings(title, company_name, location, status, apply_email, apply_link_kind)"]],
     ["src/lib/auto-apply/queue-read.ts", ["apply_link_kind?: string | null", "takesApplicationsOffPlatform("]],

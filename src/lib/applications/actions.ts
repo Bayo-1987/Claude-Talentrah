@@ -1,9 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { loadJobSnapshot } from "./job-snapshot";
+import { acceptsApplications, jobPostingStatusMessage } from "@/lib/jobs/posting-status-message";
 import { logCountryDefaultEvent, type CountryState } from "@/lib/jobs/country-events";
 import { findActiveCampaignForJobPosting, recordAdEvent } from "@/lib/ads/promoted";
 import { computeAndStoreApplicationMatchScore } from "@/lib/matching/compute-and-store";
@@ -82,10 +84,24 @@ const APPLY_ON_COMPANY_SITE_MESSAGE = "This job takes applications on the compan
 /** Shown when the check above could not be made (the read failed). The same try-again wording the employer actions use. */
 const CHECK_FAILED_MESSAGE = "Couldn't check this job. Please try again, or contact support if it keeps happening.";
 
+/*
+ * CLOSED-JOB-APPLY: no application is recorded for a posting that is closed or removed (a page loaded before it closed, or a direct call). Removed postings are hidden from
+ * seekers, so no row at all is refused too. A thrown message is not shown to the reader in production, so the two form actions send them to the job page, which says
+ * the posting is closed; the screening form shows the same sentence itself.
+ */
+const CLOSED_MESSAGE = jobPostingStatusMessage("closed")!;
+const takesNoApplications = (posting: { status?: Parameters<typeof acceptsApplications>[0] } | null) => !posting || !acceptsApplications(posting.status);
+
+function backToTheJobPage(jobId: string): never {
+  revalidatePath("/jobs");
+  revalidatePath("/jobs/[id]", "page");
+  redirect(`/jobs/${jobId}`);
+}
+
 async function performInAppApply(
   jobId: string,
   countryState: CountryState,
-): Promise<{ applicationId: string }> {
+): Promise<{ applicationId: string } | { refused: true }> {
   const { supabase, userId } = await getAuthedUserId();
 
   /*
@@ -138,7 +154,7 @@ async function performInAppApply(
       .maybeSingle(),
     loadJobSnapshot(supabase, jobId),
     // PR-E2b: a job whose applications arrive by email takes none inside Talentrah. Read in the same parallel block, so the Apply click pays no extra round trip.
-    supabase.from("job_postings").select("apply_email, apply_link_kind").eq("id", jobId).maybeSingle(),
+    supabase.from("job_postings").select("apply_email, apply_link_kind, status").eq("id", jobId).maybeSingle(),
   ]);
 
   // Fail closed: if the read of the job's address failed we do not know whether it takes email, so nothing is written. The database's own text goes to the log, never to the person.
@@ -146,6 +162,7 @@ async function performInAppApply(
     console.error(`[performInAppApply] could not read the job's apply method for job ${jobId}, user ${userId}:`, postingError.message);
     throw new Error(CHECK_FAILED_MESSAGE);
   }
+  if (takesNoApplications(postingRow)) return { refused: true };
   // PR-E4: "off platform" is an address OR a career-site link; each gets its own plain sentence.
   if (takesApplicationsOffPlatform(postingRow)) {
     throw new Error(takesApplicationsByEmail(postingRow) ? APPLY_BY_EMAIL_MESSAGE : APPLY_ON_COMPANY_SITE_MESSAGE);
@@ -280,7 +297,8 @@ async function performInAppApply(
  * logCountryDefaultEvent itself and cannot fail the apply.
  */
 export async function applyInAppAction(jobId: string, countryState: CountryState) {
-  await performInAppApply(jobId, countryState);
+  const outcome = await performInAppApply(jobId, countryState);
+  if ("refused" in outcome) backToTheJobPage(jobId);
 }
 
 export interface ScreeningAnswerInput {
@@ -353,7 +371,9 @@ export async function applyWithScreeningAction(
   answers: ScreeningAnswerInput[],
   assessmentResponse?: AssessmentResponseInput,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const { applicationId } = await performInAppApply(jobId, countryState);
+  const outcome = await performInAppApply(jobId, countryState);
+  if ("refused" in outcome) return { ok: false, error: CLOSED_MESSAGE };
+  const { applicationId } = outcome;
   const { supabase } = await getAuthedUserId();
 
   if (answers.length > 0) {
@@ -454,7 +474,7 @@ export async function applyWithScreeningAction(
 export async function markAppliedExternallyAction(jobId: string, countryState: CountryState) {
   const { supabase, userId } = await getAuthedUserId();
 
-  const [{ data: existing }, snapshot] = await Promise.all([
+  const [{ data: existing }, snapshot, { data: postingRow, error: postingError }] = await Promise.all([
     supabase
       .from("applications")
       .select("id")
@@ -462,7 +482,15 @@ export async function markAppliedExternallyAction(jobId: string, countryState: C
       .eq("job_posting_id", jobId)
       .maybeSingle(),
     loadJobSnapshot(supabase, jobId),
+    supabase.from("job_postings").select("status").eq("id", jobId).maybeSingle(),
   ]);
+
+  // Fail closed, as the in-app apply does.
+  if (postingError) {
+    console.error(`[markAppliedExternallyAction] could not read job ${jobId}, user ${userId}:`, postingError.message);
+    throw new Error(CHECK_FAILED_MESSAGE);
+  }
+  if (takesNoApplications(postingRow)) backToTheJobPage(jobId);
 
   const payload = {
     user_id: userId,

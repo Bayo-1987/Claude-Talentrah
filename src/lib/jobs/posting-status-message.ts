@@ -19,3 +19,11 @@ export function jobPostingStatusMessage(status: Enums<"job_status">): string | n
   if (status === "draft") return "This posting hasn't been published yet.";
   return "This posting is no longer open.";
 }
+
+/**
+ * False once a posting is closed or removed: no screen then offers a way to apply (the company's link, email, in-app Apply, "Mark as applied") and the apply actions refuse it.
+ * Draft and open are not affected. A removed posting is hidden from seekers by row level security, so "no row at all" must be treated the same way by the caller.
+ */
+export function acceptsApplications(status: Enums<"job_status"> | null | undefined): boolean {
+  return status !== "closed" && status !== "removed";
+}

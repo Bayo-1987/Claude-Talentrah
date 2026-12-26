@@ -21,6 +21,7 @@ import { ApplyByEmailLink, CARD_PRIMARY_LINK_CLASS } from "@/components/jobs/app
 import { ApplyOnCompanySite } from "@/components/jobs/apply-on-company-site";
 import { ClosingNotice } from "@/components/jobs/closing-notice";
 import { JOB_CARD_ACTIONS_CLASS } from "@/lib/jobs/action-row-classes";
+import { acceptsApplications, jobPostingStatusMessage } from "@/lib/jobs/posting-status-message";
 
 const WORK_TYPE_LABEL: Record<string, string> = {
   remote: "Remote",
@@ -158,6 +159,9 @@ export function JobCard({
     applicationStage === "offer" ||
     applicationStage === "hired";
 
+  // CLOSED-JOB-APPLY: the feed asks for open postings, but a posting can close between its reads (Saved tab). Such a card offers no way to apply and no new save.
+  const canApply = acceptsApplications(job.status);
+
   const card = (
     <BorderedCard data-testid="job-card" className="flex flex-col gap-3.5 p-5">
       <div className="flex items-start gap-4">
@@ -287,6 +291,7 @@ export function JobCard({
               : `${postingAgeLine(job)} · ${applicantCount} ${applicantCount === 1 ? "applicant" : "applicants"}`}
           </span>
           <ClosingNotice job={job} />
+          {!canApply && <span className="text-[12.5px] font-semibold text-amber">{jobPostingStatusMessage(job.status)}</span>}
         </div>
         {/*
           WRAPS, because at phone widths it did not fit and nothing gave.
@@ -320,23 +325,25 @@ export function JobCard({
           data-farah-avoid="true"
           className={JOB_CARD_ACTIONS_CLASS}
         >
-          <form action={toggleSaveAction.bind(null, job.id)}>
-            {/*
-              A real toggle (send-498): aria-pressed carries the state, and the label still names what pressing it does,
-              the same pairing password-field.tsx uses. IconButton draws a pressed button differently (border, fill,
-              icon colour), so the saved state is not only a filled glyph.
-            */}
-            <IconButton aria-label={isSaved ? "Unsave" : "Save"} aria-pressed={isSaved} type="submit">
-              <svg width="16" height="16" viewBox="0 0 20 20" fill={isSaved ? "currentColor" : "none"}>
-                <path
-                  d="M10 16.5 C6 13.5 2.5 10.8 2.5 7.3 A3.8 3.8 0 0 1 10 5.3 A3.8 3.8 0 0 1 17.5 7.3 C17.5 10.8 14 13.5 10 16.5Z"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </IconButton>
-          </form>
+          {(canApply || isSaved) && (
+            <form action={toggleSaveAction.bind(null, job.id)}>
+              {/*
+                A real toggle (send-498): aria-pressed carries the state, and the label still names what pressing it does,
+                the same pairing password-field.tsx uses. IconButton draws a pressed button differently (border, fill,
+                icon colour), so the saved state is not only a filled glyph.
+              */}
+              <IconButton aria-label={isSaved ? "Unsave" : "Save"} aria-pressed={isSaved} type="submit">
+                <svg width="16" height="16" viewBox="0 0 20 20" fill={isSaved ? "currentColor" : "none"}>
+                  <path
+                    d="M10 16.5 C6 13.5 2.5 10.8 2.5 7.3 A3.8 3.8 0 0 1 10 5.3 A3.8 3.8 0 0 1 17.5 7.3 C17.5 10.8 14 13.5 10 16.5Z"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </IconButton>
+            </form>
+          )}
           <ShareJobButton
             jobId={job.id}
             jobTitle={job.title}
@@ -360,7 +367,7 @@ export function JobCard({
             <span className="inline-flex min-h-10 items-center px-4 text-[13.5px] font-semibold text-green">
               Applied
             </span>
-          ) : isExternal ? (
+          ) : !canApply ? null : isExternal ? (
             <>
               <form action={markAppliedExternallyAction.bind(null, job.id, countryState)}>
                 <MarkAppliedButton />
