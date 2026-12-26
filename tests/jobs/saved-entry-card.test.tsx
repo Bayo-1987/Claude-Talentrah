@@ -50,14 +50,11 @@ describe("a closed saved role", () => {
     expect(html).toMatch(/<form[^>]*>[\s\S]*<button[^>]*type="submit"[^>]*>[^<]*Remove[^<]*<\/button>[\s\S]*<\/form>/);
   });
 
-  it("links to the original listing safely when it has one", async () => {
-    const html = await render(CLOSED);
-    expect(html).toMatch(/<a [^>]*href="https:\/\/example\.test\/job\/1"[^>]*rel="noopener noreferrer"[^>]*>|<a [^>]*rel="noopener noreferrer"[^>]*href="https:\/\/example\.test\/job\/1"[^>]*>/);
-  });
-
-  it("omits the listing link when there is no url", async () => {
-    const html = await render({ ...CLOSED, url: undefined });
-    expect(html).not.toMatch(/href="https?:/);
+  // CLOSED-JOB-APPLY: a closed role offers Remove and nothing else. The stored listing link goes to the employer's own site, which is a way to apply.
+  it.each([["with a stored listing link", CLOSED], ["without one", { ...CLOSED, url: undefined }]])("%s, shows Remove only: no link out", async (_name, entry) => {
+    const html = await render(entry as Entry);
+    expect(html).not.toMatch(/<a |href=|View the original listing/);
+    expect(html.match(/<button/g)).toHaveLength(1);
   });
 });
 
@@ -68,6 +65,12 @@ describe("a manual tracker entry on the Saved tab", () => {
     expect(t).toContain("Acme");
     expect(t).toContain("Added by you");
     expect(t).not.toContain("This role has closed");
+  });
+
+  it("keeps the link the user typed", async () => {
+    const html = await render({ ...MANUAL, url: "https://example.test/job/2" });
+    expect(html).toMatch(/<a [^>]*href="https:\/\/example\.test\/job\/2"/);
+    expect(html).toContain("View the original listing");
   });
 
   it("points at the tracker, where it is managed, and offers no Apply", async () => {

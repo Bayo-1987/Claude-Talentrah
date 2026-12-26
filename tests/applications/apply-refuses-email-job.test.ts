@@ -104,9 +104,10 @@ describe("positive control: a job with no address applies as before", () => {
     expect(h.writes).toContain("insert:applications");
   });
 
-  it("a missing job row (read returned nothing) does not block the apply", async () => {
+  // CLOSED-JOB-APPLY changed this: a removed posting is hidden from the seeker, so "no row" is exactly what applying to one looks like. It is refused now.
+  it("a missing job row (read returned nothing) is refused and writes nothing", async () => {
     h.posting = null;
-    await applyInAppAction("job-1", "none");
-    expect(h.writes).toContain("insert:applications");
+    await expect(applyInAppAction("job-1", "none")).rejects.toThrow("NEXT_REDIRECT");
+    expect(h.writes).toEqual([]);
   });
 });
