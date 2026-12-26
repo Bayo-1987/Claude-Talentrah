@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { revalidateEmbedForOrganizations } from "@/lib/embed/revalidate";
+import { IN_LIST_BATCH_SIZE } from "@/lib/supabase/in-list";
 
 /**
  * Close internal postings whose employer-set expiry has passed.
@@ -166,42 +167,167 @@ export const EXTERNAL_STALE_AFTER_HOURS = 72;
  */
 export const MANUAL_IMPORT_SOURCE_PREFIX = "manual-";
 
+/** Which of the sweep's two updates a failure belongs to: the 72-hour rule, or a manual import past its own expiry. */
+export type StaleSweepUpdate = "stale-72h" | "manual-expired";
+
+export type StaleSweepResult = ExpirySweepResult & {
+  /** Present only when an update failed. `closedBefore` is how many that update had closed when it failed; they stay closed. */
+  failures?: Array<{ update: StaleSweepUpdate; closedBefore: number; message: string }>;
+  /** Present only when the time budget stopped the sweep with rows still eligible. */
+  stoppedEarly?: true;
+  /** With `stoppedEarly`: how many rows are still eligible, or absent if they could not be counted. */
+  remaining?: number;
+};
+
+type Read = PromiseLike<{ data: Array<{ id: string }> | null; error: { message: string } | null }>;
+
+/**
+ * One rule's close, in batches. One UPDATE over thousands of rows cannot finish inside the API's statement timeout, and a cancelled statement rolls everything back, so
+ * an unbatched backlog never clears. Read up to one batch of ids in id order, close them, move past the last id, repeat until a read finds nothing.
+ *
+ * The cursor is the id, not "whatever still matches": a row that changed after it was read is skipped by the update's own predicate and is not read again, so this cannot
+ * spin. The loop ends on an EMPTY read, never on a short one, because the API's row limit can be lower than what was asked for. A failed statement ends this rule's loop.
+ * `shouldStop` is asked only after a batch, so each run of each rule closes at least one batch.
+ */
+async function closeInBatches(
+  readIds: (afterId: string | null) => Read,
+  closeIds: (ids: string[]) => Read,
+  shouldStop: () => boolean,
+): Promise<{ ids: string[]; stoppedEarly: boolean; error?: string }> {
+  const ids: string[] = [];
+  let afterId: string | null = null;
+  try {
+    for (;;) {
+      const page = await readIds(afterId);
+      if (page.error) return { ids, stoppedEarly: false, error: page.error.message };
+      const batch = (page.data ?? []).map((row) => row.id);
+      if (batch.length === 0) return { ids, stoppedEarly: false };
+
+      const closed = await closeIds(batch);
+      if (closed.error) return { ids, stoppedEarly: false, error: closed.error.message };
+      ids.push(...(closed.data ?? []).map((row) => row.id));
+
+      afterId = batch[batch.length - 1];
+      if (shouldStop()) return { ids, stoppedEarly: true };
+    }
+  } catch (err) {
+    // A rejected call resolves with `error`; this is for anything that throws instead, so one rule can never stop the other.
+    return { ids, stoppedEarly: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export async function closeStaleExternalPostings(
   now: Date = new Date(),
-): Promise<ExpirySweepResult> {
+  { shouldStop = () => false }: { shouldStop?: () => boolean } = {},
+): Promise<StaleSweepResult> {
   const supabase = createServiceRoleClient();
   const cutoff = new Date(now.getTime() - EXTERNAL_STALE_AFTER_HOURS * 60 * 60 * 1000);
+  // See closeExpiredInternalPostings above for why closed_at (0102) is stamped explicitly here too, rather than assuming last_checked_at can stand in for it — for this
+  // function it can't, since it deliberately never touches last_checked_at. Every batch of one run carries the same closed_at, so a run's closes can be listed by it.
+  const close = { status: "closed" as const, closed_at: now.toISOString() };
 
-  const { data, error } = await supabase
-    .from("job_postings")
-    // See closeExpiredInternalPostings above for why closed_at (0102) is
-    // stamped explicitly here too, rather than assuming last_checked_at can
-    // stand in for it — for this exact function it can't, since this branch
-    // deliberately never touches last_checked_at.
-    .update({ status: "closed", closed_at: now.toISOString() })
-    .eq("source_type", "external")
-    .eq("status", "open")
-    .lt("last_checked_at", cutoff.toISOString())
-    // Manual imports are skipped, but a NULL source is not manual: `external_source NOT LIKE 'manual-%'` alone is NULL (not true) for a NULL source and would silently skip
-    // every external row that has no source key, so the NULL case is spelled out. PostgREST reads `*` as the LIKE wildcard.
-    .or(`external_source.is.null,external_source.not.like.${MANUAL_IMPORT_SOURCE_PREFIX}*`)
-    .select("id");
-
-  if (error) throw error;
-
+  // Manual imports are skipped by the 72-hour rule, but a NULL source is not manual: `external_source NOT LIKE 'manual-%'` alone is NULL (not true) for a NULL source and
+  // would silently skip every external row that has no source key, so the NULL case is spelled out. PostgREST reads `*` as the LIKE wildcard.
+  const notManual = `external_source.is.null,external_source.not.like.${MANUAL_IMPORT_SOURCE_PREFIX}*`;
   // The manual rule: an open manual import past its own expires_at closes (status and closed_at only; expires_at is the importer's statement and is never written here).
   // A NULL or future expires_at compares false and stays open.
-  const { data: expired, error: expiredError } = await supabase
-    .from("job_postings")
-    .update({ status: "closed", closed_at: now.toISOString() })
-    .eq("source_type", "external")
-    .eq("status", "open")
-    .like("external_source", `${MANUAL_IMPORT_SOURCE_PREFIX}%`)
-    .lt("expires_at", now.toISOString())
-    .select("id");
+  const manualKey = `${MANUAL_IMPORT_SOURCE_PREFIX}%`;
 
-  if (expiredError) throw expiredError;
+  const rules = [
+    {
+      update: "stale-72h" as const,
+      // Each rule's predicate is written out in full for the read, the update and the count: the update never trusts the id list alone.
+      read: (afterId: string | null) => {
+        const query = supabase
+          .from("job_postings")
+          .select("id")
+          .eq("source_type", "external")
+          .eq("status", "open")
+          .lt("last_checked_at", cutoff.toISOString())
+          .or(notManual)
+          .order("id", { ascending: true })
+          .limit(IN_LIST_BATCH_SIZE);
+        return afterId === null ? query : query.gt("id", afterId);
+      },
+      close: (ids: string[]) =>
+        supabase
+          .from("job_postings")
+          .update(close)
+          .eq("source_type", "external")
+          .eq("status", "open")
+          .lt("last_checked_at", cutoff.toISOString())
+          .or(notManual)
+          .in("id", ids)
+          .select("id"),
+      count: () =>
+        supabase
+          .from("job_postings")
+          .select("id", { count: "exact", head: true })
+          .eq("source_type", "external")
+          .eq("status", "open")
+          .lt("last_checked_at", cutoff.toISOString())
+          .or(notManual),
+    },
+    {
+      update: "manual-expired" as const,
+      read: (afterId: string | null) => {
+        const query = supabase
+          .from("job_postings")
+          .select("id")
+          .eq("source_type", "external")
+          .eq("status", "open")
+          .like("external_source", manualKey)
+          .lt("expires_at", now.toISOString())
+          .order("id", { ascending: true })
+          .limit(IN_LIST_BATCH_SIZE);
+        return afterId === null ? query : query.gt("id", afterId);
+      },
+      close: (ids: string[]) =>
+        supabase
+          .from("job_postings")
+          .update(close)
+          .eq("source_type", "external")
+          .eq("status", "open")
+          .like("external_source", manualKey)
+          .lt("expires_at", now.toISOString())
+          .in("id", ids)
+          .select("id"),
+      count: () =>
+        supabase
+          .from("job_postings")
+          .select("id", { count: "exact", head: true })
+          .eq("source_type", "external")
+          .eq("status", "open")
+          .like("external_source", manualKey)
+          .lt("expires_at", now.toISOString()),
+    },
+  ];
 
-  const ids = [...new Set([...(data ?? []), ...(expired ?? [])].map((row) => row.id))];
-  return { closed: ids.length, ids };
+  const ids: string[] = [];
+  const failures: NonNullable<StaleSweepResult["failures"]> = [];
+  const stopped: Array<(typeof rules)[number]> = [];
+
+  for (const rule of rules) {
+    const run = await closeInBatches(rule.read, rule.close, shouldStop);
+    ids.push(...run.ids);
+    if (run.error !== undefined) failures.push({ update: rule.update, closedBefore: run.ids.length, message: run.error });
+    if (run.stoppedEarly) stopped.push(rule);
+  }
+
+  const result: StaleSweepResult = { closed: ids.length, ids };
+  if (failures.length > 0) result.failures = failures;
+
+  // The budget can run out on what turns out to be the last batch, so ask what is actually left before saying it stopped early.
+  if (stopped.length > 0) {
+    let remaining: number | undefined = 0;
+    for (const rule of stopped) {
+      const { count, error } = await rule.count();
+      remaining = error || count === null || remaining === undefined ? undefined : remaining + count;
+    }
+    if (remaining !== 0) {
+      result.stoppedEarly = true;
+      if (remaining !== undefined) result.remaining = remaining;
+    }
+  }
+  return result;
 }
