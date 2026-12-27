@@ -47,6 +47,10 @@ describe("vercel.json crons", () => {
     expect(new Set(crons.map((c) => c.path)).size).toBe(crons.length);
   });
 
+  it("registers the pending-payment report", () => {
+    expect(crons).toContainEqual({ path: "/api/admin/send-stuck-payment-digest", schedule: "20 7 * * *" });
+  });
+
   it("registers the closing-date reminder", () => {
     expect(crons.some((c) => c.path === "/api/admin/send-expiry-reminders")).toBe(true);
   });
