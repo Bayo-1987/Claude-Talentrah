@@ -1,7 +1,7 @@
 /**
  * P5 (JOBS-POLISH-1): when a card or job page may say "Closes <date>", how the date reads, and when it also says "Closing soon".
  *
- * A date is shown ONLY where job_postings.expires_at_source (0278) is 'stated'. 'default' is the 30 days we apply when nobody gave a date, and NULL is unknown (production: 1,444 rows): both say nothing.
+ * A date is shown ONLY where job_postings.expires_at_source (0278) is 'stated'. 'default' is a default lifetime we apply when nobody gave a date, and NULL is unknown (production: 1,444 rows): both say nothing.
  * Dates are Africa/Lagos calendar days (UTC+1, no daylight saving), so a deadline of 23:00Z is the NEXT day in Lagos. "Closing soon" is 7 Lagos days or fewer, today included; a date already past says nothing.
  */
 import { describe, expect, it } from "vitest";

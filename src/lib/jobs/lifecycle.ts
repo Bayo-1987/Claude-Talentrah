@@ -1,4 +1,5 @@
 import "server-only";
+import { DEFAULT_LIFETIME_DAYS } from "./sheet-import/plan";
 
 /**
  * JOBS-LIFECYCLE-1, stage 1: the READ-ONLY half of the job lifecycle: the flags, the classes of posting, and the dry run (W0).
@@ -7,7 +8,7 @@ import "server-only";
  * answers "what WOULD a lifecycle run close and delete, and what stops it", and a dry run that changes anything is not one. It does not even write a job_posting_lifecycle_runs row.
  *
  * WHAT IS BUILT IN THIS STAGE: the nightly delete is guarded (posting-deletion.ts, W-1, no flag: it only reduces what is deleted) and this dry run. NOT BUILT: closing sheet imports (W1), the new
- * deletes (W2, W3), the tombstone reads in the sheet planner and ingest, the 7-day default, retiring the 30-day rule (W4). The two flags below ship OFF and the waves, when they are built, call
+ * deletes (W2, W3), the tombstone reads in the sheet planner and ingest, retiring the 30-day rule (W4). The two flags below ship OFF and the waves, when they are built, call
  * lifecycleWaveAllowed first; with them off nothing new closes or deletes.
  *
  * THE CLASSES (the owner's SQL in the accepted plan, section 2g, defines them the same way):
@@ -26,8 +27,8 @@ export const LIFECYCLE_FLAG_KEYS = {
   deleteUnreferenced: "job_lifecycle_delete_unreferenced",
 } as const;
 
-/** A sheet import with no stated deadline is closed this many days after it was created (W1, not built here). */
-export const SHEET_NO_DEADLINE_DAYS = 7;
+/** A sheet import with no stated deadline is closed this many days after it was imported: the importer's own constant, so the two cannot drift. */
+export const SHEET_NO_DEADLINE_DAYS = DEFAULT_LIFETIME_DAYS;
 /** A closed posting is eligible for the new delete this many hours after it closed (W2 and W3, not built here). */
 export const UNREFERENCED_CLOSED_HOURS = 24;
 

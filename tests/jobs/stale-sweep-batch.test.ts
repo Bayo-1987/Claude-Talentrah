@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeStaleExternalPostings } from "@/lib/jobs/expiry";
+import { buildPlan } from "@/lib/jobs/sheet-import/plan";
 
 const MAX_ROWS = 1000;
 const NOW = new Date("2026-12-25T12:00:00.000Z");
@@ -275,5 +276,22 @@ describe("the time budget", () => {
     expiredManual(150);
     const swept = await closeStaleExternalPostings(NOW, { shouldStop: () => true });
     expect(swept).toEqual({ closed: 150, ids: expect.any(Array) });
+  });
+});
+
+/* IMPORT-LIFETIME-7D: the importer's own date, given to the sweep. The sweep closes what is strictly past. */
+describe("a sheet row with no stated deadline, at exactly 7 days", () => {
+  const importedAt = new Date(NOW.getTime() - 7 * 24 * 3600_000);
+  const columns = "id,origin,method,title,company,location,salary,date_posted,deadline,summary,description,requirements,qualifications,apply_email,apply_phone,apply_link,apply_text".split(",");
+  const cells: Record<string, string> = { id: "1", origin: "recheck", method: "Link", title: "Role", company: "Company", location: "Lagos", summary: "A role.", apply_link: "https://careers.example.test/jobs/1", apply_text: "Apply at the link." };
+  const csv = `${columns.join(",")}\r\n${columns.map((c) => cells[c] ?? "").join(",")}\r\n`;
+  const plannedExpiry = () => buildPlan(csv, { now: importedAt }).items[0].insert.expires_at;
+
+  it("stays open at 7 days to the millisecond, and closes one millisecond later", async () => {
+    const [row] = expiredManual(1, { expires_at: plannedExpiry(), expires_at_source: "default" });
+    expect((await closeStaleExternalPostings(NOW)).closed).toBe(0);
+    expect(row.status).toBe("open");
+    expect((await closeStaleExternalPostings(new Date(NOW.getTime() + 1))).closed).toBe(1);
+    expect(row.status).toBe("closed");
   });
 });

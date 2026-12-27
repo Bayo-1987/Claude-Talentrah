@@ -14,7 +14,8 @@ import { assignFingerprints } from "./fingerprint";
 export const SOURCE_KEY = "manual-sheet-2026-11-02";
 export const MAX_BATCH = 50;
 export const CANARY_SIZE = 10;
-export const DEFAULT_LIFETIME_DAYS = 30;
+/** How long a row with NO STATED deadline stays open, counted from the import (owner decision, 26 Dec 2026). The dry run's threshold (lifecycle.ts) is this constant. */
+export const DEFAULT_LIFETIME_DAYS = 7;
 
 export interface JobInsert {
   source_type: "external";
@@ -38,7 +39,7 @@ export interface JobInsert {
   status: "open";
   posted_at: string;
   expires_at: string;
-  /** 'stated' only when the sheet gave a deadline; the 30-day lifetime applied otherwise is 'default' (0278). */
+  /** 'stated' only when the sheet gave a deadline; the lifetime applied otherwise (DEFAULT_LIFETIME_DAYS) is 'default' (0278). */
   expires_at_source: "stated" | "default";
   last_checked_at: string;
   llm_enrichment_attempted_at: string;
