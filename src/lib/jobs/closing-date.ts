@@ -1,8 +1,8 @@
 /**
  * When a card or job page may say "Closes <date>", how it reads, and when it also says "Closing soon" (JOBS-POLISH-1, P5).
  *
- * ONLY A STATED DATE IS SHOWN. `job_postings.expires_at_source` (0278) is 'stated' when an employer, a sheet deadline or a source's own validThrough gave the date, and 'default' when we applied the
- * 30-day lifetime because nobody did. A date we invented must not be shown as if someone chose it, and NULL means unknown (a row from before the column that the backfill could not place): unknown
+ * ONLY A STATED DATE IS SHOWN. `job_postings.expires_at_source` (0278) is 'stated' when an employer, a sheet deadline or a source's own validThrough gave the date, and 'default' when we applied a
+ * default lifetime because nobody did. A date we invented must not be shown as if someone chose it, and NULL means unknown (a row from before the column that the backfill could not place): unknown
  * shows nothing, the same as 'default'. This is a display rule only. What closes a posting, and when, is src/lib/jobs/expiry.ts and is not touched.
  *
  * DATES ARE AFRICA/LAGOS DAYS. Nigeria is UTC+1 all year, so a deadline of 23:00Z is already the next day there, and the sheet importer stores the END of the stated day as 22:59:59Z. The calendar day is

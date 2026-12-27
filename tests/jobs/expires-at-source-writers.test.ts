@@ -1,6 +1,6 @@
 /**
  * P5 (JOBS-POLISH-1): every writer of a closing date records whether it was STATED (job_postings.expires_at_source, 0278).
- *   - the sheet importer: 'stated' only when the sheet gave a deadline; the 30-day lifetime it applies otherwise is 'default';
+ *   - the sheet importer: 'stated' only when the sheet gave a deadline; the 7-day lifetime it applies otherwise is 'default';
  *   - ingest: 'stated' when the source gave a validThrough, else NULL (no date, nothing to state);
  *   - the employer's own writes, through the service role in the same updates that write closing_date_source: 'chosen' is stated, 'default' stays default, and no expiry clears it.
  */
@@ -30,10 +30,10 @@ describe("the sheet importer", () => {
     expect(byTitle("Role 1").expires_at_source).toBe("stated");
     expect(byTitle("Role 1").expires_at).toBe("2026-11-20T22:59:59.000Z");
   });
-  it("a row with no deadline, or one that cannot be read as a date, is 'default' and gets the 30-day lifetime", () => {
+  it("a row with no deadline, or one that cannot be read as a date, is 'default' and gets the 7-day lifetime", () => {
     for (const t of ["Role 2", "Role 3"]) {
       expect(byTitle(t).expires_at_source, t).toBe("default");
-      expect(byTitle(t).expires_at, t).toBe(new Date(NOW.getTime() + 30 * 86_400_000).toISOString());
+      expect(byTitle(t).expires_at, t).toBe(new Date(NOW.getTime() + 7 * 86_400_000).toISOString());
     }
   });
 });

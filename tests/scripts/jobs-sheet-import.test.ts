@@ -284,9 +284,9 @@ describe("the rows it would insert", () => {
     expect(r.description.trim().endsWith("Listed from public job boards")).toBe(true);
   });
 
-  it("with no deadline the row expires 30 days after the import; with an unparsed salary the text stays in the description", () => {
+  it("with no deadline the row expires 7 days after the import; with an unparsed salary the text stays in the description", () => {
     const r = row({ deadline: "Not Specified", salary: "Negotiable" });
-    expect(r.expires_at).toBe(new Date(NOW.getTime() + 30 * 86400000).toISOString());
+    expect(r.expires_at).toBe(new Date(NOW.getTime() + 7 * 86400000).toISOString());
     expect([r.salary_min, r.salary_max, r.salary_currency, r.salary_unit]).toEqual([null, null, null, null]);
     expect(r.description).toContain("Salary: Negotiable");
   });
