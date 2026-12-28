@@ -5722,6 +5722,13 @@ export type Database = {
         }[]
       }
       job_posting_external_host: { Args: { p_url: string }; Returns: string }
+      job_posting_is_open: {
+        Args: {
+          p_expires_at: string
+          p_status: Database["public"]["Enums"]["job_status"]
+        }
+        Returns: boolean
+      }
       list_applied_migrations: {
         Args: never
         Returns: {
