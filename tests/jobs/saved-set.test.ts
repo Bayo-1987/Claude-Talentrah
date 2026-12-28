@@ -29,7 +29,7 @@ interface Entry {
 interface Mod {
   partitionSavedSet?: (
     rows: Array<{ id: string; job_posting_id: string | null; manual_job_snapshot: unknown }>,
-    postings: Array<{ id: string; status: string; title: string; company_name: string; location: string | null; external_url: string | null }>,
+    postings: Array<{ id: string; status: string; expires_at?: string | null; title: string; company_name: string; location: string | null; external_url: string | null }>,
   ) => { openPostingIds: string[]; entries: Entry[] };
   entryMatchesQuery?: (entry: Pick<Entry, "title" | "companyName" | "location">, q: string | undefined) => boolean;
   savedEmptyState?: (input: { savedTotal: number; shown: number }) => "none" | "filtered" | null;
@@ -54,9 +54,10 @@ const need = <T>(fn: T | undefined, name: string): T => {
   return fn as T;
 };
 
-const posting = (over: Partial<{ id: string; status: string; title: string; company_name: string; location: string | null; external_url: string | null }> = {}) => ({
+const posting = (over: Partial<{ id: string; status: string; expires_at: string | null; title: string; company_name: string; location: string | null; external_url: string | null }> = {}) => ({
   id: "p1",
   status: "open",
+  expires_at: null as string | null,
   title: "Backend Engineer",
   company_name: "Paystack",
   location: "Lagos, Nigeria",
@@ -80,6 +81,21 @@ describe("partitionSavedSet: which saved rows become cards, which become entries
     expect(out.entries).toEqual([
       { applicationId: "a1", jobPostingId: "p1", kind: "closed", title: "Backend Engineer", companyName: "Paystack", location: "Lagos, Nigeria", url: "https://example.test/job/1" },
     ]);
+  });
+
+  it("an open posting past its closing date is a closed entry, though the sweep has not closed it (EXPIRED-AT-READ)", async () => {
+    const { partitionSavedSet } = await mod();
+    const out = need(partitionSavedSet, "partitionSavedSet")([row("a1", "p1")], [posting({ expires_at: new Date(Date.now() - 60_000).toISOString() })]);
+    expect(out.openPostingIds).toEqual([]);
+    expect(out.entries.map((e) => [e.applicationId, e.kind])).toEqual([["a1", "closed"]]);
+  });
+
+  it("an open posting with no closing date, or one ahead, stays a normal job card", async () => {
+    const { partitionSavedSet } = await mod();
+    const ahead = new Date(Date.now() + 86_400_000).toISOString();
+    const out = need(partitionSavedSet, "partitionSavedSet")([row("a1", "p1"), row("a2", "p2")], [posting({ expires_at: null }), posting({ id: "p2", expires_at: ahead })]);
+    expect(out.openPostingIds).toEqual(["p1", "p2"]);
+    expect(out.entries).toEqual([]);
   });
 
   it("a posting the viewer can no longer read (removed) renders from the snapshot taken when it was saved", async () => {

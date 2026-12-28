@@ -1,6 +1,7 @@
 "use server";
 
 import { takesApplicationsByEmail, takesApplicationsOffPlatform } from "@/lib/jobs/posting-apply-email";
+import { acceptsApplications } from "@/lib/jobs/posting-status-message";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
@@ -102,7 +103,7 @@ export async function confirmAutoApplyAction(queueId: string): Promise<AutoApply
   // PR-E2b: a queue row can predate the employer's switch to email (only an application blocks the switch, a queued match does not). Re-read the job here, before anything is claimed or charged.
   const { data: queued, error: queuedError } = await admin
     .from("auto_apply_queue")
-    .select("job_postings(apply_email, apply_link_kind)")
+    .select("job_postings(apply_email, apply_link_kind, status, expires_at)")
     .eq("id", queueId)
     .eq("user_id", userId)
     .maybeSingle();
@@ -110,6 +111,10 @@ export async function confirmAutoApplyAction(queueId: string): Promise<AutoApply
   if (queuedError) {
     console.error(`[confirmAutoApplyAction] could not read the job for user ${userId}, queue ${queueId}:`, queuedError.message);
     return { ok: false, error: "Couldn't confirm. Please try again." };
+  }
+  // EXPIRED-AT-READ: a job past its closing date is refused before the claim, so nothing is charged. A check in front of the claim, not the gate: the claim's own SQL reads `status` alone until its migration.
+  if (queued?.job_postings && !acceptsApplications(queued.job_postings)) {
+    return { ok: false, error: explain("job_closed") };
   }
   if (takesApplicationsOffPlatform(queued?.job_postings)) {
     return {

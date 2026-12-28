@@ -117,6 +117,10 @@ const ANY_WAY_TO_APPLY = /Apply on company site|View on company site|Apply by em
 
 beforeEach(() => vi.spyOn(console, "error").mockImplementation(() => {}));
 
+/** EXPIRED-AT-READ: still 'open' in the database, the sweep not yet run. */
+const PAST = new Date(Date.now() - 3_600_000).toISOString();
+const FUTURE = new Date(Date.now() + 86_400_000).toISOString();
+
 describe.each(KINDS)("%s", (_name, setup, present) => {
   it("open: the control is there", async () => {
     const html = actions(await visit(setup));
@@ -132,6 +136,18 @@ describe.each(KINDS)("%s", (_name, setup, present) => {
     const html = await visit({ ...setup, posting: { ...setup.posting, status } });
     expect(actions(html)).not.toMatch(ANY_WAY_TO_APPLY);
     expect(html).toContain("This posting is no longer open.");
+  });
+
+  it("open but past its closing date: no way to apply, no new Save, and the status line says why", async () => {
+    const html = await visit({ ...setup, posting: { ...setup.posting, expires_at: PAST } });
+    expect(actions(html)).not.toMatch(ANY_WAY_TO_APPLY);
+    expect(actions(html)).not.toMatch(/>Save<\/button>/);
+    expect(html).toContain("This posting is no longer open.");
+  });
+
+  it("open with a closing date ahead: the control is there", async () => {
+    const html = actions(await visit({ ...setup, posting: { ...setup.posting, expires_at: FUTURE } }));
+    for (const control of present) expect(html).toMatch(control);
   });
 });
 
@@ -172,6 +188,18 @@ describe("signed out", () => {
 
   it("draft: the company link stays, as before", async () => {
     expect(actions(await visit({ posting: { ...external, status: "draft" }, signedIn: false }))).toContain("View on company site");
+  });
+
+  it("open but past its closing date: neither", async () => {
+    const html = await visit({ posting: { ...external, expires_at: PAST }, signedIn: false });
+    expect(actions(html)).not.toMatch(ANY_WAY_TO_APPLY);
+    expect(html).toContain("This posting is no longer open.");
+  });
+
+  it("open with a closing date ahead: both, as with no date", async () => {
+    const html = actions(await visit({ posting: { ...external, expires_at: FUTURE }, signedIn: false }));
+    expect(html).toContain("Create a free account to apply");
+    expect(html).toContain("View on company site");
   });
 
   it.each(["closed", "removed"])("%s: neither", async (status) => {

@@ -67,7 +67,7 @@ export default async function TrackerPage({ searchParams }: { searchParams: Sear
           // resume_snapshot / cover_letter_snapshot are the fallback for a
           // resume the user has since deleted (0094): the FK is nulled, so
           // without these the card would silently stop saying what was sent.
-          "id, stage, applied_at, notes, updated_at, created_at, job_posting_id, manual_job_snapshot, resume_id, cover_letter_id, resume_snapshot, cover_letter_snapshot, job_postings(company_name, title, location, external_url, status), application_stage_events(stage, changed_at)",
+          "id, stage, applied_at, notes, updated_at, created_at, job_posting_id, manual_job_snapshot, resume_id, cover_letter_id, resume_snapshot, cover_letter_snapshot, job_postings(company_name, title, location, external_url, status, expires_at), application_stage_events(stage, changed_at)",
         )
         .eq("user_id", user.id);
       if (stage !== "all") query = query.eq("stage", stage);
@@ -114,9 +114,9 @@ export default async function TrackerPage({ searchParams }: { searchParams: Sear
       companyName: job?.company_name ?? snapshot?.companyName ?? "Unknown company",
       title: job?.title ?? snapshot?.title ?? "Untitled role",
       location: job?.location ?? snapshot?.location ?? null,
-      // CLOSED-JOB-APPLY: no link to the employer's page once the posting is closed or removed. No joined row for a tracked posting means it is hidden from this
+      // CLOSED-JOB-APPLY: no link to the employer's page once the posting is closed, removed or past its closing date. No joined row for a tracked posting means it is hidden from this
       // seeker (removed, among others), so the stored link is not offered either. A job the seeker typed in has no posting and keeps its link.
-      url: row.job_posting_id && (!job || !acceptsApplications(job.status)) ? null : (job?.external_url ?? snapshot?.url ?? null),
+      url: row.job_posting_id && (!job || !acceptsApplications(job)) ? null : (job?.external_url ?? snapshot?.url ?? null),
       isManual: !row.job_posting_id,
       resumeId: row.resume_id,
       coverLetterId: row.cover_letter_id,

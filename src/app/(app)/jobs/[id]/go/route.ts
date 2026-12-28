@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { checkApplyLink } from "@/lib/jobs/apply-link";
 import { isLinkOutPosting } from "@/lib/jobs/link-out";
+import { isOpen } from "@/lib/jobs/posting-open";
 
 /**
  * GET /jobs/{id}/go: the redirect behind "Apply on company site" (PR-E4). It takes the job id and NOTHING else: no address in the request, no session read, no cookie, no user id stored.
@@ -35,7 +36,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const admin = createServiceRoleClient();
   const { data: job, error: jobError } = await admin
     .from("job_postings")
-    .select("id, organization_id, status, source_type, import_feed_id, removed_at, superseded_at, apply_link, apply_link_kind")
+    .select("id, organization_id, status, expires_at, source_type, import_feed_id, removed_at, superseded_at, apply_link, apply_link_kind")
     .eq("id", id)
     .maybeSingle();
   if (jobError) {
@@ -43,7 +44,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     return back(unavailable);
   }
   // An imported posting (the link-out predicate) and a superseded one (replaced by a newer posting; the job page itself forwards to the successor) are never served here.
-  if (!job || job.source_type !== "internal" || isLinkOutPosting(job) || job.superseded_at || job.status !== "open" || job.removed_at || !job.organization_id || !job.apply_link || !job.apply_link_kind) {
+  if (!job || job.source_type !== "internal" || isLinkOutPosting(job) || job.superseded_at || !isOpen(job) || job.removed_at || !job.organization_id || !job.apply_link || !job.apply_link_kind) {
     return back(unavailable);
   }
 

@@ -51,7 +51,7 @@ describe("new applicant, never first applicant", () => {
 
   it("the Jobs Posted row with a badge", () => {
     const job: PostedJob = {
-      id: "11111111-1111-1111-1111-111111111111", title: "Backend Engineer", location: "Lagos", status: "open", removalReason: null, postedAt: new Date().toISOString(),
+      id: "11111111-1111-1111-1111-111111111111", title: "Backend Engineer", location: "Lagos", status: "open", expiresAt: null, removalReason: null, postedAt: new Date().toISOString(),
       applicationCount: 5, workType: null, employmentType: null, unlistedAt: null, adminReviewRequestedAt: null, adminReviewDecision: null, newApplicantCount: 2,
     };
     expect(renderToStaticMarkup(<PostedJobRow job={job} orgVerified={false} origin="https://talentrah.example" />)).not.toMatch(FIRST);

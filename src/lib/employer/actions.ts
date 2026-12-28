@@ -14,6 +14,7 @@ import { submittedValues, type SubmittedValues } from "@/lib/forms/keep-input";
 import {
   CLOSING_DATE_PASSED_MESSAGE,
   DEFAULT_NEW_POSTING_EXPIRY_DAYS,
+  REOPEN_EXPIRY_DAYS,
   MAX_EXPIRY_DAYS,
   SHORT_NOTICE_DAYS,
   closesSoonMessage,
@@ -931,12 +932,22 @@ export async function setJobStatusAction(jobId: string, status: Enums<"job_statu
   const { supabase } = await getAuthedUser();
   const { organization } = await requireEmployer();
 
-  const { data: updated, error } = await supabase
-    .from("job_postings")
-    .update({ status })
-    .eq("id", jobId)
-    .eq("organization_id", organization.id)
-    .select("id");
+  const write = (changes: { status: Enums<"job_status">; expires_at?: string }) =>
+    supabase.from("job_postings").update(changes).eq("id", jobId).eq("organization_id", organization.id);
+
+  // EXPIRED-AT-READ: a posting whose date has passed reads as closed at once, so reopening it with that date would change nothing anyone can see. It gets a new one, in the same UPDATE that
+  // opens it and only if the old one has passed (no read first). A date still ahead, or no date, matches nothing here and is left to the plain write below.
+  let newDate = false;
+  let result: { data: { id: string }[] | null; error: unknown } | null = null;
+  if (status === "open") {
+    const now = new Date();
+    result = await write({ status, expires_at: new Date(now.getTime() + REOPEN_EXPIRY_DAYS * 24 * 60 * 60 * 1000).toISOString() })
+      .lte("expires_at", now.toISOString())
+      .select("id");
+    newDate = !result.error && Boolean(result.data?.length);
+  }
+  if (!result || (!result.error && !result.data?.length)) result = await write({ status }).select("id");
+  const { data: updated, error } = result;
 
   // A rejected update resolves with `error`, and a policy mismatch resolves
   // with zero rows — neither throws. Per this repo's standing rule, both are
@@ -966,9 +977,10 @@ export async function setJobStatusAction(jobId: string, status: Enums<"job_statu
       // carry a stale closed_at the 30-day deletion job could act on if the
       // row is ever closed-then-reopened-then-closed and something upstream
       // regresses.
+      // A date Reopen chose was not stated by anyone, so both source columns say 'default' (the card shows no "Closes" line for it). Server-managed columns: see postJobAction.
       const { error: reopenError } = await admin
         .from("job_postings")
-        .update({ closed_at: null })
+        .update({ closed_at: null, ...(newDate ? { closing_date_source: "default", expires_at_source: expiresAtSourceFor("default") } : {}) })
         .eq("id", jobId);
       if (reopenError) {
         console.error("[employer] reopened job but could not clear closed_at", jobId, reopenError.message);

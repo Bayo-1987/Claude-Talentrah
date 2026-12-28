@@ -2,10 +2,10 @@
  * CLOSED-JOB-APPLY: the three apply server actions refuse a posting that is closed or removed BEFORE they write anything, so a page loaded before the posting closed, or a
  * direct call, records no application. Supabase and the helpers around the write are faked; the actions are the real ones. Draft and open are unchanged.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
-  posting: null as null | { status: string; apply_email?: string | null },
+  posting: null as null | { status: string; apply_email?: string | null; expires_at?: string | null },
   postingError: null as null | { message: string },
   existing: null as null | { id: string },
   writes: [] as string[],
@@ -13,8 +13,11 @@ const h = vi.hoisted(() => ({
 }));
 
 function chain(table: string): Record<string, unknown> {
+  // As the API does: a column that was not selected is not in the answer.
+  let columns: string | null = null;
+  const selected = (row: Record<string, unknown> | null) => (row && columns ? Object.fromEntries(columns.split(",").map((c) => [c.trim(), row[c.trim()]])) : row);
   const result = () => {
-    if (table === "job_postings") return { data: h.postingError ? null : h.posting, error: h.postingError };
+    if (table === "job_postings") return { data: h.postingError ? null : selected(h.posting), error: h.postingError };
     if (table === "resumes") return { data: { id: "resume-1" }, error: null };
     return { data: h.existing, error: null };
   };
@@ -23,7 +26,8 @@ function chain(table: string): Record<string, unknown> {
       if (p === "then") return (res: (v: unknown) => unknown) => res(result());
       if (p === "maybeSingle") return async () => result();
       if (p === "single") return async () => ({ data: { id: "application-1" }, error: null });
-      return () => {
+      return (...args: unknown[]) => {
+        if (p === "select" && typeof args[0] === "string") columns = args[0];
         if (p === "insert" || p === "update" || p === "upsert" || p === "delete") h.writes.push(`${String(p)}:${table}`);
         return c;
       };
@@ -75,7 +79,12 @@ async function sentBackToTheJobPage(action: Promise<unknown>) {
   expect(error!.digest!.split(";")[2]).toBe("/jobs/job-1");
 }
 
+const PAST = new Date(Date.now() - 3_600_000).toISOString();
+const FUTURE = new Date(Date.now() + 86_400_000).toISOString();
+
 const NOT_APPLYABLE: Array<[string, typeof h.posting]> = [
+  // EXPIRED-AT-READ: still 'open' in the database (the sweep has not run), and past its date.
+  ["open but past its closing date", { status: "open", expires_at: PAST }],
   ["closed", { status: "closed" }],
   ["removed", { status: "removed" }],
   ["one the seeker cannot read (removed postings are hidden from them)", null],
@@ -121,9 +130,30 @@ describe("markAppliedExternallyAction fails closed when the posting cannot be re
   });
 });
 
-describe.each(["open", "draft"])("an %s posting behaves as before", (status) => {
+describe("the closing date's exact instant", () => {
+  const INSTANT = "2026-12-28T12:00:00.000Z";
+  afterEach(() => vi.useRealTimers());
+
+  it("is already closed at that instant, and open one millisecond before", async () => {
+    h.posting = { status: "open", expires_at: INSTANT };
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(INSTANT) });
+    await sentBackToTheJobPage(applyInAppAction("job-1", "none"));
+    await sentBackToTheJobPage(markAppliedExternallyAction("job-1", "none"));
+    expect(h.writes).toEqual([]);
+    vi.setSystemTime(new Date(Date.parse(INSTANT) - 1));
+    await applyInAppAction("job-1", "none");
+    expect(h.writes).toEqual(["insert:applications"]);
+  });
+});
+
+describe.each([
+  ["an open posting", { status: "open" }],
+  ["an open posting with no closing date", { status: "open", expires_at: null }],
+  ["an open posting with a closing date ahead", { status: "open", expires_at: FUTURE }],
+  ["an draft posting", { status: "draft" }],
+])("%s behaves as before", (_name, posting) => {
   beforeEach(() => {
-    h.posting = { status };
+    h.posting = posting;
   });
 
   it("all three record the application", async () => {
