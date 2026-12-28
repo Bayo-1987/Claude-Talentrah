@@ -9,8 +9,12 @@ import { getResendClient } from "@/lib/resend/client";
  * Paystack's webhook retry a payment that was already handled. An alert that cannot be sent is logged loudly and the admin ops
  * badge is the fallback signal. The recipient address is not written to the log either.
  */
-export async function sendAdminAlert(message: { subject: string; text: string }): Promise<{ sent: true } | { sent: false; reason: string }> {
-  const to = process.env.ADMIN_ALERT_EMAIL?.trim();
+export async function sendAdminAlert(
+  message: { subject: string; text: string },
+  /** A different recipient for one alert. Unset or blank: ADMIN_ALERT_EMAIL, as for every other alert. */
+  options: { to?: string } = {},
+): Promise<{ sent: true } | { sent: false; reason: string }> {
+  const to = options.to?.trim() || process.env.ADMIN_ALERT_EMAIL?.trim();
   if (!to) {
     const reason = "ADMIN_ALERT_EMAIL is not set";
     console.error(`[admin-alert] NOT SENT (${reason}). Subject: ${message.subject}. The admin ops badge still shows it.`);

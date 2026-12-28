@@ -28,6 +28,10 @@
       "schedule": "5 7 * * *"
     },
     {
+      "path": "/api/admin/send-stuck-payment-digest",
+      "schedule": "20 7 * * *"
+    },
+    {
       "path": "/api/admin/send-scholarship-deadline-alerts",
       "schedule": "30 7 * * *"
     },

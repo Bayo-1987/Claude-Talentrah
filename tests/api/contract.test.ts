@@ -459,6 +459,8 @@ describe("§2 — cron GETs fail closed too", () => {
     // EMP-1 / E3's closing reminder — emails an employer, moves no money, and the same fail-closed guard as every other
     // admin/cron route, registered in the same commit that created the route.
     ["send-expiry-reminders", () => import("@/app/api/admin/send-expiry-reminders/route")],
+    // STUCK-PAYMENT-ALERT-1's daily report of pending payments: emails the operator, moves no money, same guard.
+    ["send-stuck-payment-digest", () => import("@/app/api/admin/send-stuck-payment-digest/route")],
   ] as const;
 
   for (const [name, load] of CRON_ROUTES) {
@@ -550,6 +552,7 @@ describe("§2 — cron GETs fail closed too", () => {
       "/api/admin/send-expiry-reminders": () => import("@/app/api/admin/send-expiry-reminders/route"),
       "/api/admin/send-interview-notices": () => import("@/app/api/admin/send-interview-notices/route"),
       "/api/admin/send-new-applicant-digest": () => import("@/app/api/admin/send-new-applicant-digest/route"),
+      "/api/admin/send-stuck-payment-digest": () => import("@/app/api/admin/send-stuck-payment-digest/route"),
     };
 
     expect(vercelConfig.crons.length).toBeGreaterThan(0);
