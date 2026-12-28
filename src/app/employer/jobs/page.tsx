@@ -1,4 +1,5 @@
 import { takesApplicationsByEmail, takesApplicationsByLink, takesApplicationsOffPlatform } from "@/lib/jobs/posting-apply-email";
+import { isOpen } from "@/lib/jobs/posting-open";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { requireEmployer } from "@/lib/employer/membership";
@@ -59,7 +60,7 @@ export default async function JobsPostedPage({
       supabase
         .from("job_postings")
         .select(
-          "id, title, location, status, posted_at, work_type, employment_type, removal_reason, unlisted_at, admin_review_requested_at, admin_review_decision, apply_email, apply_link_kind",
+          "id, title, location, status, expires_at, posted_at, work_type, employment_type, removal_reason, unlisted_at, admin_review_requested_at, admin_review_decision, apply_email, apply_link_kind",
         )
         .eq("organization_id", organization.id)
         .eq("source_type", "internal")
@@ -118,6 +119,7 @@ export default async function JobsPostedPage({
     title: job.title,
     location: job.location,
     status: job.status,
+    expiresAt: job.expires_at,
     removalReason: job.removal_reason,
     postedAt: job.posted_at,
     workType: job.work_type,
@@ -132,7 +134,7 @@ export default async function JobsPostedPage({
     appliesByLink: takesApplicationsByLink(job),
   }));
 
-  const openCount = rows.filter((r) => r.status === "open").length;
+  const openCount = rows.filter((r) => isOpen({ status: r.status, expires_at: r.expiresAt })).length;
 
   // The row this render should just have posted, if the redirect from
   // postJobAction carried its id — not re-fetched, it's already in `rows`

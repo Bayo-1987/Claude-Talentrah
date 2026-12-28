@@ -28,6 +28,9 @@ export const MAX_EXPIRY_DAYS = 365;
  */
 export const DEFAULT_NEW_POSTING_EXPIRY_DAYS = 30;
 
+/** What Reopen gives a posting whose closing date has passed (owner decision, 28 Dec 2026). A date still ahead, or no date, is left as it is. */
+export const REOPEN_EXPIRY_DAYS = 7;
+
 /** Shown when publishing a draft whose employer-CHOSEN closing date has already passed. Exact copy, pinned by a test. */
 export const CLOSING_DATE_PASSED_MESSAGE = "This closing date has passed. Pick a new one";
 

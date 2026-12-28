@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { loadJobSnapshot } from "./job-snapshot";
+import type { PostingDates } from "@/lib/jobs/posting-open";
 import { acceptsApplications, jobPostingStatusMessage } from "@/lib/jobs/posting-status-message";
 import { logCountryDefaultEvent, type CountryState } from "@/lib/jobs/country-events";
 import { findActiveCampaignForJobPosting, recordAdEvent } from "@/lib/ads/promoted";
@@ -85,12 +86,12 @@ const APPLY_ON_COMPANY_SITE_MESSAGE = "This job takes applications on the compan
 const CHECK_FAILED_MESSAGE = "Couldn't check this job. Please try again, or contact support if it keeps happening.";
 
 /*
- * CLOSED-JOB-APPLY: no application is recorded for a posting that is closed or removed (a page loaded before it closed, or a direct call). Removed postings are hidden from
+ * CLOSED-JOB-APPLY: no application is recorded for a posting that is closed, removed or past its closing date (a page loaded before it closed, or a direct call). Removed postings are hidden from
  * seekers, so no row at all is refused too. A thrown message is not shown to the reader in production, so the two form actions send them to the job page, which says
  * the posting is closed; the screening form shows the same sentence itself.
  */
 const CLOSED_MESSAGE = jobPostingStatusMessage("closed")!;
-const takesNoApplications = (posting: { status?: Parameters<typeof acceptsApplications>[0] } | null) => !posting || !acceptsApplications(posting.status);
+const takesNoApplications = (posting: PostingDates | null) => !posting || !acceptsApplications(posting);
 
 function backToTheJobPage(jobId: string): never {
   revalidatePath("/jobs");
@@ -154,7 +155,7 @@ async function performInAppApply(
       .maybeSingle(),
     loadJobSnapshot(supabase, jobId),
     // PR-E2b: a job whose applications arrive by email takes none inside Talentrah. Read in the same parallel block, so the Apply click pays no extra round trip.
-    supabase.from("job_postings").select("apply_email, apply_link_kind, status").eq("id", jobId).maybeSingle(),
+    supabase.from("job_postings").select("apply_email, apply_link_kind, status, expires_at").eq("id", jobId).maybeSingle(),
   ]);
 
   // Fail closed: if the read of the job's address failed we do not know whether it takes email, so nothing is written. The database's own text goes to the log, never to the person.
@@ -482,7 +483,7 @@ export async function markAppliedExternallyAction(jobId: string, countryState: C
       .eq("job_posting_id", jobId)
       .maybeSingle(),
     loadJobSnapshot(supabase, jobId),
-    supabase.from("job_postings").select("status").eq("id", jobId).maybeSingle(),
+    supabase.from("job_postings").select("status, expires_at").eq("id", jobId).maybeSingle(),
   ]);
 
   // Fail closed, as the in-app apply does.

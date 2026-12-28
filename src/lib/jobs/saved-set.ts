@@ -13,6 +13,8 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/types";
+import type { Enums } from "@/lib/supabase/types";
+import { isOpen } from "./posting-open";
 
 type WorkType = Database["public"]["Enums"]["work_type"];
 type Seniority = Database["public"]["Enums"]["seniority_level"];
@@ -38,7 +40,8 @@ export interface SavedApplicationRow {
 
 export interface SavedPostingLite {
   id: string;
-  status: string;
+  status: Enums<"job_status">;
+  expires_at: string | null;
   title: string;
   company_name: string;
   location: string | null;
@@ -62,7 +65,7 @@ function readSnapshot(raw: unknown): { companyName: string; title: string; locat
  * Splits the saved rows into the open postings (left to the normal job card; only their ids are returned) and the
  * entries that need a card of their own.
  *
- * - A posting that is present and not open becomes a closed entry carrying the posting's own fields.
+ * - A posting that is present and not open, or past its closing date (posting-open.ts), becomes a closed entry carrying the posting's own fields.
  * - A posting the viewer cannot read any more (removed) falls back to the snapshot taken when it was saved.
  * - A manual entry (no posting) renders from its snapshot.
  * - A row with no usable snapshot still gets an entry with a generic title, so it can be seen and removed. A saved row
@@ -87,7 +90,7 @@ export function partitionSavedSet(
     const posting = row.job_posting_id ? byId.get(row.job_posting_id) : undefined;
 
     if (posting) {
-      if (posting.status === "open") {
+      if (isOpen(posting)) {
         openPostingIds.push(posting.id);
       } else {
         entries.push({

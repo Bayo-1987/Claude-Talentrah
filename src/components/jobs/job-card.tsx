@@ -21,6 +21,7 @@ import { ApplyByEmailLink, CARD_PRIMARY_LINK_CLASS } from "@/components/jobs/app
 import { ApplyOnCompanySite } from "@/components/jobs/apply-on-company-site";
 import { ClosingNotice } from "@/components/jobs/closing-notice";
 import { JOB_CARD_ACTIONS_CLASS } from "@/lib/jobs/action-row-classes";
+import { effectiveStatus } from "@/lib/jobs/posting-open";
 import { acceptsApplications, jobPostingStatusMessage } from "@/lib/jobs/posting-status-message";
 
 const WORK_TYPE_LABEL: Record<string, string> = {
@@ -159,8 +160,9 @@ export function JobCard({
     applicationStage === "offer" ||
     applicationStage === "hired";
 
-  // CLOSED-JOB-APPLY: the feed asks for open postings, but a posting can close between its reads (Saved tab). Such a card offers no way to apply and no new save.
-  const canApply = acceptsApplications(job.status);
+  // CLOSED-JOB-APPLY: the feed asks for open postings, but a posting can close between its reads (Saved tab), or pass its closing date before the sweep closes it. Such a card offers no way to apply
+  // and no new save.
+  const canApply = acceptsApplications(job);
 
   const card = (
     <BorderedCard data-testid="job-card" className="flex flex-col gap-3.5 p-5">
@@ -291,7 +293,7 @@ export function JobCard({
               : `${postingAgeLine(job)} · ${applicantCount} ${applicantCount === 1 ? "applicant" : "applicants"}`}
           </span>
           <ClosingNotice job={job} />
-          {!canApply && <span className="text-[12.5px] font-semibold text-amber">{jobPostingStatusMessage(job.status)}</span>}
+          {!canApply && <span className="text-[12.5px] font-semibold text-amber">{jobPostingStatusMessage(effectiveStatus(job))}</span>}
         </div>
         {/*
           WRAPS, because at phone widths it did not fit and nothing gave.

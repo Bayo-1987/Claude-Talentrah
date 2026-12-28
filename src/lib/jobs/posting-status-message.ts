@@ -1,4 +1,5 @@
 import type { Enums } from "@/lib/supabase/types";
+import { effectiveStatus, type PostingDates } from "./posting-open";
 
 /**
  * The job detail page's one-line status callout, extracted to a pure
@@ -21,9 +22,10 @@ export function jobPostingStatusMessage(status: Enums<"job_status">): string | n
 }
 
 /**
- * False once a posting is closed or removed: no screen then offers a way to apply (the company's link, email, in-app Apply, "Mark as applied") and the apply actions refuse it.
- * Draft and open are not affected. A removed posting is hidden from seekers by row level security, so "no row at all" must be treated the same way by the caller.
+ * False once a posting is closed, removed or past its closing date (posting-open.ts): no screen then offers a way to apply (the company's link, email, in-app Apply, "Mark as applied") and the
+ * apply actions refuse it. Draft and open-in-date are not affected. A removed posting is hidden from seekers by row level security, so "no row at all" must be treated the same way by the caller.
  */
-export function acceptsApplications(status: Enums<"job_status"> | null | undefined): boolean {
+export function acceptsApplications(posting: PostingDates, now?: number): boolean {
+  const status = effectiveStatus(posting, now);
   return status !== "closed" && status !== "removed";
 }

@@ -228,6 +228,31 @@ describe("fetchSchemaOrgJobs", () => {
       expect(jobs[0].expiresAt).toBe("2099-12-31T00:00:00.000Z");
     });
 
+    // EXPIRED-AT-READ: "a deadline given as a date with no time stays open until that day ends (UTC)".
+    it.each([
+      ["2099-12-31", "2099-12-31T23:59:59.999Z"],
+      [" 2099-12-31 ", "2099-12-31T23:59:59.999Z"],
+      ["2099-12-31Z", "2099-12-31T23:59:59.999Z"],
+      ["December 31, 2099", "2099-12-31T23:59:59.999Z"],
+      ["31 December 2099", "2099-12-31T23:59:59.999Z"],
+    ])("a date with no time (%j) is stored as the END of that day", async (raw, stored) => {
+      const listingUrl = "https://jobs.workable.com/search/nigeria";
+      mockRoutes({ [listingUrl]: htmlWithJsonLd(withValidThrough(raw)) });
+      const { jobs } = await fetchSchemaOrgJobs(listingUrl, "test-source");
+      expect(jobs[0].expiresAt).toBe(stored);
+    });
+
+    it.each([
+      ["2099-12-31T00:00:00.000Z", "2099-12-31T00:00:00.000Z"],
+      ["2099-12-31T00:00:00+00:00", "2099-12-31T00:00:00.000Z"],
+      ["2099-12-31T12:30:00+01:00", "2099-12-31T11:30:00.000Z"],
+    ])("a stated time (%s) is kept as stated, midnight included: it is not guessed to mean the whole day", async (raw, stored) => {
+      const listingUrl = "https://jobs.workable.com/search/nigeria";
+      mockRoutes({ [listingUrl]: htmlWithJsonLd(withValidThrough(raw)) });
+      const { jobs } = await fetchSchemaOrgJobs(listingUrl, "test-source");
+      expect(jobs[0].expiresAt).toBe(stored);
+    });
+
     it("accepts a non-ISO but real-world date format", async () => {
       const listingUrl = "https://jobs.workable.com/search/nigeria";
       mockRoutes({ [listingUrl]: htmlWithJsonLd(withValidThrough("December 31, 2099")) });

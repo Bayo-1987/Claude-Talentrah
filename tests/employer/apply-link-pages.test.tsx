@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { PostedJobRow, type PostedJob } from "@/components/employer/posted-job-row";
 
 const BASE: PostedJob = {
-  id: "11111111-1111-1111-1111-111111111111", title: "Backend Engineer", location: "Lagos", status: "open", removalReason: null, postedAt: new Date().toISOString(), applicationCount: 0,
+  id: "11111111-1111-1111-1111-111111111111", title: "Backend Engineer", location: "Lagos", status: "open", expiresAt: null, removalReason: null, postedAt: new Date().toISOString(), applicationCount: 0,
   workType: null, employmentType: null, unlistedAt: null, adminReviewRequestedAt: null, adminReviewDecision: null,
 };
 const render = (job: Partial<PostedJob>) => renderToStaticMarkup(<PostedJobRow job={{ ...BASE, ...job }} orgVerified={true} origin="https://talentrah.example" />);

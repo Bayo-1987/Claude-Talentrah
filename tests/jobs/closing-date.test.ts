@@ -72,3 +72,29 @@ describe("closingNotice: 'Closing soon' at 7 days or fewer", () => {
     expect(closingNotice(stated("2026-11-17T23:00:00Z"), NOW)?.soon).toBe(false); // 18 Nov Lagos: 8 days
   });
 });
+
+describe("an end-of-day-UTC closing date (a date given without a time)", () => {
+  // Stored as 23:59:59.999Z (the employer's date picker, and a source's date-only validThrough). In Lagos that instant is 00:59 the NEXT day; the date that was given is the one to show.
+  it("reads as the day that was given, not the day after", () => {
+    expect(closingNotice(stated("2026-11-20T23:59:59.999Z"), NOW)?.label).toBe("Closes 20 Nov 2026");
+    expect(closingNotice(stated("2026-11-20T23:59:59.999+00:00"), NOW)?.label).toBe("Closes 20 Nov 2026");
+  });
+  it("any other time is still read as the Lagos day", () => {
+    expect(closingNotice(stated("2026-11-20T23:59:59.998Z"), NOW)?.label).toBe("Closes 21 Nov 2026");
+    expect(closingNotice(stated("2026-11-20T23:00:00Z"), NOW)?.label).toBe("Closes 21 Nov 2026");
+  });
+  it("is soon by the same day it shows", () => {
+    const at = stated("2026-11-17T23:59:59.999Z");
+    expect(closingNotice(at, new Date("2026-11-10T12:00:00Z"))?.soon).toBe(true);
+    expect(closingNotice(at, new Date("2026-11-09T12:00:00Z"))?.soon).toBe(false);
+  });
+});
+
+describe("a closing instant that has passed", () => {
+  it("shows nothing, even on the same day (the posting reads as closed from that instant)", () => {
+    const now = new Date("2026-11-20T12:00:00Z");
+    expect(closingNotice(stated("2026-11-20T12:00:00Z"), now)).toBeNull();
+    expect(closingNotice(stated("2026-11-20T11:59:59Z"), now)).toBeNull();
+    expect(closingNotice(stated("2026-11-20T12:00:01Z"), now)?.label).toBe("Closes 20 Nov 2026");
+  });
+});

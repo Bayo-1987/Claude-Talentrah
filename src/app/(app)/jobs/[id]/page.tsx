@@ -5,6 +5,7 @@ import { getOptionalUser } from "@/lib/auth/require-user";
 import { buildJobPostingJsonLd } from "@/lib/seo/job-posting-jsonld";
 import { stripRedundantJobHeader } from "@/lib/seo/job-description-snippet";
 import { stripMarkdownToPlainText } from "@/lib/jobs/extract-jd";
+import { effectiveStatus, isOpen } from "@/lib/jobs/posting-open";
 import { acceptsApplications, jobPostingStatusMessage } from "@/lib/jobs/posting-status-message";
 import { jobForRequest, siblingPostingsFor, supersededTargetFor } from "./job-for-request";
 import { isJobId } from "@/lib/jobs/job-id";
@@ -349,8 +350,9 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
   const hasBaseResume = user ? !baseResumeError && !!baseResume : null;
   const stage = application?.stage ?? null;
   const isSaved = stage === "saved";
-  // CLOSED-JOB-APPLY: a closed or removed posting keeps its status line, the "Applied" mark and the removal of a save, and offers no way to apply.
-  const canApply = acceptsApplications(job.status);
+  // CLOSED-JOB-APPLY: a closed, removed or past-date posting keeps its status line, the "Applied" mark and the removal of a save, and offers no way to apply.
+  const canApply = acceptsApplications(job);
+  const statusNow = effectiveStatus(job);
   const alreadyApplied =
     stage === "applied" || stage === "interviewing" || stage === "offer" || stage === "hired";
 
@@ -575,9 +577,9 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
           mapping is directly testable, the same reason getJobShareVisibility
           is one.
         */}
-        {jobPostingStatusMessage(job.status) && (
+        {jobPostingStatusMessage(statusNow) && (
           <span className="text-[12.5px] font-semibold text-amber">
-            {jobPostingStatusMessage(job.status)}
+            {jobPostingStatusMessage(statusNow)}
           </span>
         )}
       </div>
@@ -617,7 +619,7 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
           result months later. The amber "no longer open" notice below still
           renders, so the page explains itself rather than going blank.
         */}
-        {job.status === "open" && (
+        {isOpen(job) && (
           <Link
             href={`/signup?redirectTo=${encodeURIComponent(`/jobs/${job.id}`)}`}
             className={buttonClasses("primary", "sm", "no-underline")}

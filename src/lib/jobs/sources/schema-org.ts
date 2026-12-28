@@ -223,7 +223,15 @@ export function mapEmploymentType(raw: string | undefined): EmploymentType | und
 function mapValidThrough(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   const parsed = Date.parse(raw);
-  return Number.isNaN(parsed) ? undefined : new Date(parsed).toISOString();
+  if (Number.isNaN(parsed)) return undefined;
+  // A time was stated (midnight included): keep it. What a source means by an explicit 00:00 cannot be told apart from a real midnight, so it is not guessed at.
+  if (/\d:\d{2}|T\d{2}/.test(raw)) return new Date(parsed).toISOString();
+  // A DATE WITH NO TIME stays open until that day ends (UTC). Date.parse would read it as 00:00, closing the posting as its last day begins. An ISO date names its own day; any other written form
+  // was read as local time, so its local calendar parts are the day that was written.
+  const iso = /^\s*(\d{4})-(\d{2})-(\d{2})/.exec(raw);
+  const at = new Date(parsed);
+  const [year, month, day] = iso ? [Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])] : [at.getFullYear(), at.getMonth(), at.getDate()];
+  return new Date(Date.UTC(year, month, day, 23, 59, 59, 999)).toISOString();
 }
 
 /** ISO 4217-shaped, uppercased. Not a real currency-code lookup — this app

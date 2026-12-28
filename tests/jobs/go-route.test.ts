@@ -17,15 +17,21 @@ const h = vi.hoisted(() => ({
 }));
 
 function chain(table: string): Record<string, unknown> {
+  // As the API does: a column that was not selected is not in the answer.
+  let columns: string | null = null;
+  const selected = (row: Record<string, unknown> | null) => (row && columns ? Object.fromEntries(columns.split(",").map((c) => [c.trim(), row[c.trim()]])) : row);
   const result = () => {
     h.reads.push(table);
-    return { data: table === "job_postings" ? h.job : table === "organizations" ? h.org : null, error: null };
+    return { data: table === "job_postings" ? selected(h.job) : table === "organizations" ? h.org : null, error: null };
   };
   const c: Record<string, unknown> = new Proxy({}, {
     get: (_t, p) => {
       if (p === "then") return (res: (v: unknown) => unknown) => res(result());
       if (p === "maybeSingle" || p === "single") return async () => result();
-      return () => c;
+      return (...args: unknown[]) => {
+        if (p === "select" && typeof args[0] === "string") columns = args[0];
+        return c;
+      };
     },
   });
   return c;
@@ -167,5 +173,20 @@ describe("what the route is not allowed to know (source)", () => {
   });
   it("counts through after() and does not await the counter before answering", () => {
     expect(src).toContain("after(");
+  });
+});
+
+describe("a job past its closing date that the sweep has not closed yet (EXPIRED-AT-READ)", () => {
+  it("sends the seeker back to the job page and counts no click", async () => {
+    h.job = jobRow({ expires_at: new Date(Date.now() - 60_000).toISOString() });
+    const res = await call();
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe(JOB_PAGE);
+    expect(h.afterCallbacks).toHaveLength(0);
+  });
+
+  it.each([["no closing date", null], ["a closing date ahead", new Date(Date.now() + 86_400_000).toISOString()]])("with %s still answers 302", async (_name, expires_at) => {
+    h.job = jobRow({ expires_at });
+    expect((await call()).status).toBe(302);
   });
 });

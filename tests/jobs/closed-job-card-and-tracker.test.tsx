@@ -77,6 +77,21 @@ describe.each(CARDS)("the feed card, %s", (_name, job, extra) => {
     expect(html).toMatch(/>Applied<\/span>/);
     expect(html).not.toMatch(ANY_WAY_TO_APPLY);
   });
+
+  it("open but past its closing date (EXPIRED-AT-READ): no way to apply, no new Save, it says why, and no 'Closes' line", () => {
+    const html = card({ ...job, expires_at: new Date(Date.now() - 60_000).toISOString(), expires_at_source: "stated" }, extra);
+    expect(html).not.toMatch(ANY_WAY_TO_APPLY);
+    expect(html).not.toContain('aria-label="Save"');
+    expect(html).toContain("This posting is no longer open.");
+    expect(html).not.toMatch(/Closes \d/);
+  });
+
+  it("open with a closing date ahead: offers a way to apply, Save, and the 'Closes' line", () => {
+    const html = card({ ...job, expires_at: new Date(Date.now() + 3 * 86_400_000).toISOString(), expires_at_source: "stated" }, extra);
+    expect(html).toMatch(ANY_WAY_TO_APPLY);
+    expect(html).toContain('aria-label="Save"');
+    expect(html).toMatch(/Closes \d/);
+  });
 });
 
 describe("the Job Tracker's link to the employer's page", () => {
@@ -99,7 +114,7 @@ describe("the Job Tracker's link to the employer's page", () => {
     application_stage_events: [],
     job_postings: job,
   });
-  const job = (status: string) => ({ company_name: "Acme", title: "Lead", location: null, external_url: LINK, status });
+  const job = (status: string, expires_at: string | null = null) => ({ company_name: "Acme", title: "Lead", location: null, external_url: LINK, status, expires_at });
 
   async function tracker(rows: unknown[]): Promise<string> {
     const db = makeFakeMatchDb({ tables: { profiles: [{ id: USER, referral_code: "r" }], applications: rows as never[] } });
@@ -117,6 +132,15 @@ describe("the Job Tracker's link to the employer's page", () => {
   it("is kept for an open posting, a draft and a job the user typed in", async () => {
     const html = await tracker([row("open", "p1", job("open")), row("draft", "p2", job("draft")), row("manual", null, null)]);
     for (const id of ["open", "draft", "manual"]) expect(html).toContain(`${id}=${LINK};`);
+  });
+
+  it("is dropped for an open posting past its closing date, and kept when the date is ahead (EXPIRED-AT-READ)", async () => {
+    const html = await tracker([
+      row("expired", "p1", job("open", new Date(Date.now() - 60_000).toISOString())),
+      row("ahead", "p2", job("open", new Date(Date.now() + 86_400_000).toISOString())),
+    ]);
+    expect(html).toContain("expired=no-link;");
+    expect(html).toContain(`ahead=${LINK};`);
   });
 
   it("is dropped for a closed or removed posting, and for one the seeker can no longer read", async () => {

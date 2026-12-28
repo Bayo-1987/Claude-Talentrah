@@ -67,7 +67,7 @@ describe("the Jobs Posted page and its row", () => {
 
   it("with no counts at all the row has no badge and reads exactly as it did before", () => {
     const job: PostedJob = {
-      id: "11111111-1111-1111-1111-111111111111", title: "Backend Engineer", location: "Lagos", status: "open", removalReason: null, postedAt: new Date().toISOString(),
+      id: "11111111-1111-1111-1111-111111111111", title: "Backend Engineer", location: "Lagos", status: "open", expiresAt: null, removalReason: null, postedAt: new Date().toISOString(),
       applicationCount: 5, workType: null, employmentType: null, unlistedAt: null, adminReviewRequestedAt: null, adminReviewDecision: null,
     };
     const html = renderToStaticMarkup(<PostedJobRow job={job} orgVerified={false} origin="https://talentrah.example" />);

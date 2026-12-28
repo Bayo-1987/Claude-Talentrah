@@ -5,12 +5,14 @@ import { PublishDraftForm } from "@/components/employer/publish-draft-form";
 import { formatRelativeTime } from "@/lib/format-relative-time";
 import { EmployerJobShareButton } from "@/components/employer/job-share-button";
 import { getJobShareVisibility } from "@/lib/employer/job-visibility";
+import { effectiveStatus } from "@/lib/jobs/posting-open";
 
 export interface PostedJob {
   id: string;
   title: string;
   location: string | null;
   status: "open" | "closed" | "removed" | "draft";
+  expiresAt: string | null;
   /** Set only when status is "removed". Operator-written; shown to the org. */
   removalReason: string | null;
   postedAt: string;
@@ -63,6 +65,8 @@ export function PostedJobRow({
    * removed rows. A button that always errors is worse than no button.
    */
   const removed = job.status === "removed";
+  /* EXPIRED-AT-READ: the row is still 'open' until the sweep runs, but seekers already see it as closed, so this says so and offers Reopen (which sets a new date). */
+  const statusNow = effectiveStatus({ status: job.status, expires_at: job.expiresAt });
   /*
    * send-447 — a draft gets its own restricted action set (Edit + Publish),
    * the same way removed gets its own (nothing but the reason). The
@@ -98,6 +102,11 @@ export function PostedJobRow({
           {job.status === "closed" && (
             <span className="border border-line px-2 py-0.5 font-body text-[11px] font-bold tracking-[0.14em] text-ink-soft uppercase">
               Closed
+            </span>
+          )}
+          {job.status === "open" && statusNow === "closed" && (
+            <span className="border border-amber px-2 py-0.5 font-body text-[11px] font-bold tracking-[0.14em] text-amber uppercase">
+              Closing date passed
             </span>
           )}
           {/*
@@ -235,9 +244,9 @@ export function PostedJobRow({
           Edit
         </Link>
         {/* Server action bound per row — no client JS needed to close or reopen. */}
-        <form action={setJobStatusAction.bind(null, job.id, job.status === "open" ? "closed" : "open")}>
+        <form action={setJobStatusAction.bind(null, job.id, statusNow === "open" ? "closed" : "open")}>
           <button type="submit" className={buttonClasses("text", "sm")}>
-            {job.status === "open" ? "Close" : "Reopen"}
+            {statusNow === "open" ? "Close" : "Reopen"}
           </button>
         </form>
         {/*

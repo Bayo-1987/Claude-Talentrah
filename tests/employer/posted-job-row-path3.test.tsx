@@ -18,6 +18,7 @@ const BASE: PostedJob = {
   title: "Backend Engineer",
   location: "Lagos",
   status: "open",
+  expiresAt: null,
   removalReason: null,
   postedAt: new Date().toISOString(),
   applicationCount: 0,
