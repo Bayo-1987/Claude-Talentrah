@@ -120,8 +120,8 @@ describe("sites 2 to 4: Auto-Apply", () => {
   });
   it("the review list and the banner do not offer a queue row whose job now has a link", () => {
     const live = { score: Math.max(AUTO_APPLY_MIN_SCORE, 90), explanation: { matchedSkills: ["a", "b", "c", "d", "e"], missingSkills: ["f"], seniorityAlignment: "match" } };
-    expect(isListableQueueRow({ job_postings: { status: "open", apply_email: null, apply_link_kind: null } }, live as never)).toBe(true);
-    expect(isListableQueueRow({ job_postings: { status: "open", apply_email: null, apply_link_kind: "company" } }, live as never)).toBe(false);
+    expect(isListableQueueRow({ job_postings: { status: "open", expires_at: null, apply_email: null, apply_link_kind: null } }, live as never)).toBe(true);
+    expect(isListableQueueRow({ job_postings: { status: "open", expires_at: null, apply_email: null, apply_link_kind: "company" } }, live as never)).toBe(false);
   });
   it("the confirm refuses it before anything is claimed, with a sentence that names no address", async () => {
     const result = await confirmAutoApplyAction("queue-1");
@@ -145,7 +145,7 @@ describe("the scan: every guard-site query selects apply_link_kind, and each sit
   const sites: Array<[string, string[]]> = [
     ["src/lib/applications/actions.ts", ['.select("apply_email, apply_link_kind, status, expires_at")', "takesApplicationsOffPlatform("]],
     ["src/lib/auto-apply/queue.ts", ["import_feed_id, apply_email, apply_link_kind", "applyLinkKind: j.apply_link_kind", "takesApplicationsOffPlatform("]],
-    ["src/lib/auto-apply/listable-pending.ts", ["job_postings(title, company_name, location, status, apply_email, apply_link_kind)"]],
+    ["src/lib/auto-apply/listable-pending.ts", ["job_postings(title, company_name, location, status, expires_at, apply_email, apply_link_kind)"]],
     ["src/lib/auto-apply/queue-read.ts", ["apply_link_kind?: string | null", "takesApplicationsOffPlatform("]],
     ["src/lib/auto-apply/actions.ts", ['.select("job_postings(apply_email, apply_link_kind, status, expires_at)")', "takesApplicationsOffPlatform("]],
     ["src/app/api/employer/job-assessment-exercise/route.ts", ["import_feed_id, apply_email, apply_link_kind", "takesApplicationsOffPlatform("]],

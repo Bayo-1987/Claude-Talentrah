@@ -7,6 +7,7 @@ import { fetchSchemaOrgJobs } from "./sources/schema-org";
 import { JOB_SOURCES } from "./sources.config";
 import { disambiguateFingerprint } from "./dedup";
 import { externalSourceKey } from "./types";
+import { isPastClosingDate } from "./posting-open";
 import { enrichThinPostings } from "./enrich-thin";
 import { isFeatureEnabled } from "@/lib/flags/read";
 import { chunkInList } from "@/lib/supabase/in-list";
@@ -43,6 +44,8 @@ export interface IngestSourceResult {
    * perfectly healthy run looks like.
    */
   closureSkipped?: boolean;
+  /** Present only when above zero: fetched postings whose stated closing date has already passed. None is inserted or reopened; an open row of theirs is closed. */
+  pastDate?: number;
   /** schema-org only: listings that were fetched but couldn't be mapped
    * (missing hiringOrganization, unparseable JSON-LD, etc.) — see
    * sources/schema-org.ts's contract-drift guard. Not a failure: the rest of
@@ -110,7 +113,16 @@ export async function ingestAllSources(): Promise<IngestSourceResult[]> {
         );
       }
 
-      const rows = jobs.map((job) => ({
+      /*
+       * EXPIRED-AT-READ (owner decision, 28 Dec 2026): an import does not reopen a job past its date. A posting whose stated date has already passed is left out of the
+       * upsert, which writes `status: "open"`: it is neither inserted nor reopened, and a closed row keeps its `closed_at`, so deletion timing does not move. One whose
+       * source now states a LATER date (or none) goes through the upsert as before. They stay in `jobs`, so the freshness sweep below still counts them as seen.
+       */
+      const fetchedAt = Date.now();
+      const past = new Map(jobs.filter((job) => isPastClosingDate(job.expiresAt ?? null, fetchedAt)).map((job) => [job.dedupFingerprint, job.expiresAt!]));
+      const pastDate = past.size > 0 ? { pastDate: past.size } : {};
+
+      const rows = jobs.filter((job) => !past.has(job.dedupFingerprint)).map((job) => ({
         source_type: "external" as const,
         organization_id: null,
         title: job.title,
@@ -219,6 +231,7 @@ export async function ingestAllSources(): Promise<IngestSourceResult[]> {
             collided,
             closureSkipped: true,
             skipped: skippedCount,
+            ...pastDate,
           });
           continue;
         }
@@ -271,6 +284,21 @@ export async function ingestAllSources(): Promise<IngestSourceResult[]> {
       }
 
       let closed = 0;
+      // Still listed, but now past its date, and the row is still open: close it and record the date the source states. One row at a time, because each has its own date.
+      for (const row of openRows ?? []) {
+        const expiresAt = past.get(row.dedup_fingerprint);
+        if (expiresAt === undefined) continue;
+        const at = new Date().toISOString();
+        const { data: closedRows, error: closeError } = await supabase
+          .from("job_postings")
+          .update({ status: "closed", closed_at: at, last_checked_at: at, expires_at: expiresAt, expires_at_source: "stated" })
+          .eq("id", row.id)
+          .eq("status", "open")
+          .select("id");
+        if (closeError) throw closeError;
+        closed += closedRows?.length ?? 0;
+        touchedCompanies.add(row.company_name);
+      }
       for (const batch of chunkInList(staleIds)) {
         const { data: closedRows, error: closeError } = await supabase
           .from("job_postings")
@@ -299,6 +327,7 @@ export async function ingestAllSources(): Promise<IngestSourceResult[]> {
         collided,
         closureSkipped,
         skipped: skippedCount,
+        ...pastDate,
       });
     } catch (err) {
       results.push({

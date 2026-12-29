@@ -13,6 +13,7 @@ import {
   type VerifyResult,
 } from "./rescore-stale";
 import type { StructuredResume } from "@/lib/resume/types";
+import { isOpen } from "@/lib/jobs/posting-open";
 
 /**
  * The real ports for rescore-stale.ts, over the service-role client. Nothing here writes except `persist`, which reuses the refresh
@@ -53,11 +54,11 @@ export function realDeps(): RescoreDeps {
         // (it is not returned here, so the pure job counts it with the postings that are gone). tests/jobs/supersession-read-paths.test.ts.
         const { data, error } = await admin
           .from("job_postings")
-          .select("id, title, structured_jd, seniority, status")
+          .select("id, title, structured_jd, seniority, status, expires_at")
           .is("superseded_at", null)
           .in("id", chunk);
         if (error) throw new Error(`could not load postings: ${error.message}`);
-        for (const p of data ?? []) out.push({ id: p.id, title: p.title, structuredJd: p.structured_jd, seniority: p.seniority, open: p.status === "open" });
+        for (const p of data ?? []) out.push({ id: p.id, title: p.title, structuredJd: p.structured_jd, seniority: p.seniority, open: isOpen(p) });
       }
       return out;
     },

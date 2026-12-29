@@ -52,6 +52,7 @@ function matches(row: Row, [op, column, value]: Filter): boolean {
   const actual = row[column as keyof Row];
   if (op === "eq") return actual === value;
   if (op === "lt") return actual !== null && String(actual) < String(value);
+  if (op === "lte") return actual !== null && String(actual) <= String(value);
   if (op === "gt") return actual !== null && String(actual) > String(value);
   if (op === "in") return (value as unknown[]).includes(actual);
   if (op === "like") {
@@ -86,6 +87,7 @@ vi.mock("@/lib/supabase/service-role", () => ({
         update: (values: Record<string, unknown>) => ((statement.kind = "update"), (statement.values = values), builder),
         eq: (c: string, v: unknown) => add("eq", c, v),
         lt: (c: string, v: unknown) => add("lt", c, v),
+        lte: (c: string, v: unknown) => add("lte", c, v),
         gt: (c: string, v: unknown) => add("gt", c, v),
         in: (c: string, v: unknown) => add("in", c, v),
         like: (c: string, v: unknown) => add("like", c, v),
@@ -122,8 +124,11 @@ const stillOpen = () => (db.rows as Row[]).filter((row) => row.status === "open"
 const statements = () => db.statements as Statement[];
 const updates = () => statements().filter((s) => s.kind === "update");
 const isManual = (s: Statement) => s.filters.some(([op]) => op === "like");
+const isStale = (s: Statement) => s.filters.some(([op, column]) => op === "lt" && column === "last_checked_at");
 const without = (filters: Filter[]) => filters.filter(([op]) => op !== "in" && op !== "gt");
 const STALE_PREDICATE: Filter[] = [["eq", "source_type", "external"], ["eq", "status", "open"], ["lt", "last_checked_at", CUTOFF], ["or", MANUAL_EXEMPT, null]];
+// EXPIRED-AT-READ: the third update, any other external row past the date its source stated.
+const PAST_PREDICATE: Filter[] = [["eq", "source_type", "external"], ["eq", "status", "open"], ["or", MANUAL_EXEMPT, null], ["lte", "expires_at", NOW.toISOString()]];
 const MANUAL_PREDICATE: Filter[] = [["eq", "source_type", "external"], ["eq", "status", "open"], ["like", "external_source", "manual-%"], ["lt", "expires_at", NOW.toISOString()]];
 
 afterEach(() => {
@@ -168,10 +173,10 @@ describe("batches of at most 200 ids", () => {
     const batches = updates();
     expect(batches).toHaveLength(6);
     for (const u of batches) {
-      expect(without(u.filters)).toEqual(isManual(u) ? MANUAL_PREDICATE : STALE_PREDICATE);
+      expect(without(u.filters)).toEqual(isManual(u) ? MANUAL_PREDICATE : STALE_PREDICATE /* no past-dated row here, so the third update never runs */);
       expect(u.values).toEqual({ status: "closed", closed_at: NOW.toISOString() });
     }
-    for (const read of statements().filter((s) => s.kind === "select")) expect(without(read.filters)).toEqual(isManual(read) ? MANUAL_PREDICATE : STALE_PREDICATE);
+    for (const read of statements().filter((s) => s.kind === "select")) expect(without(read.filters)).toEqual(isManual(read) ? MANUAL_PREDICATE : isStale(read) ? STALE_PREDICATE : PAST_PREDICATE);
   });
 
   it("leaves the same rows alone as before", async () => {
@@ -181,11 +186,13 @@ describe("batches of at most 200 ids", () => {
       ...expiredManual(1, { expires_at_source: null }),
       ...stale(1, { external_source: null }),
       ...stale(1),
+      // EXPIRED-AT-READ: re-confirmed an hour ago but past its source's date; it used to be left open.
+      ...add(1, { expires_at: hoursAgo(5) }),
     ];
     const keeps = [
       ...expiredManual(1, { expires_at: hoursAgo(-48) }),
       ...expiredManual(1, { expires_at: null, last_checked_at: hoursAgo(1000) }),
-      ...add(1, { expires_at: hoursAgo(5) }),
+      ...add(1, { expires_at: hoursAgo(-5) }),
       ...stale(1, { source_type: "internal" }),
       ...add(1, { last_checked_at: hoursAgo(71) }),
     ];
@@ -215,7 +222,7 @@ describe("batches of at most 200 ids", () => {
     const swept = await closeStaleExternalPostings(NOW);
     expect(swept).toEqual({ closed: 0, ids: [] });
     expect(updates()).toHaveLength(0);
-    expect(statements()).toHaveLength(2);
+    expect(statements()).toHaveLength(3);
   });
 });
 
@@ -225,7 +232,7 @@ describe("one update failing does not stop the other", () => {
   it.each(["select", "update"] as const)("a failed %s in the first update still runs the second, and is reported", async (kind) => {
     stale(3);
     const manual = expiredManual(3);
-    db.before = (s) => ((s as Statement).kind === kind && !isManual(s as Statement) ? timeout : undefined);
+    db.before = (s) => ((s as Statement).kind === kind && isStale(s as Statement) ? timeout : undefined);
     const swept = await closeStaleExternalPostings(NOW);
     expect(manual.every((row) => row.status === "closed")).toBe(true);
     expect(swept.closed).toBe(3);
@@ -276,6 +283,27 @@ describe("the time budget", () => {
     expiredManual(150);
     const swept = await closeStaleExternalPostings(NOW, { shouldStop: () => true });
     expect(swept).toEqual({ closed: 150, ids: expect.any(Array) });
+  });
+});
+
+describe("external rows past the date their source stated (EXPIRED-AT-READ)", () => {
+  it("closes only past-dated rows, the exact instant included, in batches, and counts them apart", async () => {
+    const past = [...add(450, { expires_at: hoursAgo(1) }), ...add(1, { expires_at: NOW.toISOString() }), ...add(1, { external_source: null, expires_at: hoursAgo(1) })];
+    const keeps = [...add(1, { expires_at: hoursAgo(-1) }), ...add(1, { expires_at: null }), ...add(1, { source_type: "internal", expires_at: hoursAgo(1) })];
+    stale(2);
+    const swept = await closeStaleExternalPostings(NOW);
+    expect(swept.closed).toBe(454);
+    expect(swept.pastDateClosed).toBe(452);
+    expect(past.every((row) => row.status === "closed" && row.closed_at === NOW.toISOString() && row.expires_at !== null)).toBe(true);
+    expect(keeps.map((row) => row.status)).toEqual(["open", "open", "open"]);
+    for (const u of updates().filter((s) => !isStale(s))) expect(without(u.filters)).toEqual(PAST_PREDICATE);
+    expect(updates().filter((s) => !isStale(s))).toHaveLength(3);
+  });
+
+  it("shares the run's time budget: it takes one batch and says how many are left", async () => {
+    add(500, { expires_at: hoursAgo(1) });
+    const swept = await closeStaleExternalPostings(NOW, { shouldStop: () => true });
+    expect(swept).toMatchObject({ closed: 200, pastDateClosed: 200, stoppedEarly: true, remaining: 300 });
   });
 });
 

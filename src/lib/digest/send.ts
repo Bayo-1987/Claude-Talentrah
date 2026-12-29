@@ -5,6 +5,7 @@ import { unsubscribeHeaders } from "@/lib/email/unsubscribe";
 import { isFeatureEnabled } from "@/lib/flags/read";
 import { buildDigestEmail } from "./template";
 import { DIGEST_WINDOW_DAYS, selectDigestJobs, type DigestCandidate } from "./select";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * The weekly job-match digest run.
@@ -235,6 +236,7 @@ async function loadCandidates(
     )
     .eq("user_id", userId)
     .eq("job_postings.status", "open")
+    .or(OPEN_UNEXPIRED_FILTER, { referencedTable: "job_postings" })
     // 0202: a superseded duplicate is never emailed — this client bypasses RLS, so the policy does not do it.
     .is("job_postings.superseded_at", null)
     .gte("job_postings.posted_at", since);

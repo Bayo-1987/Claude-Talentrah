@@ -43,7 +43,7 @@ describe("the 0289 files", () => {
 
   it("serve the query the job page still sends", () => {
     const source = read("src/app/(app)/jobs/[id]/job-for-request.ts").replace(/\s+/g, " ");
-    expect(source).toContain('.from("job_postings") .select("title, company_name, location, work_type") .eq("company_name", companyName) .eq("status", "open") .neq("id", id) .limit(300);');
+    expect(source).toContain('.from("job_postings") .select("title, company_name, location, work_type") .eq("company_name", companyName) .eq("status", "open") .or(OPEN_UNEXPIRED_FILTER) .neq("id", id) .limit(300);');
   });
 });
 

@@ -24,6 +24,7 @@ function fake(rows: Record<string, unknown>, errors: Record<string, string> = {}
       const chain: Record<string, unknown> = {
         select: (s: string) => { call.select = s; return chain; },
         eq: (k: string, v: unknown) => { call.filters.push([k, v]); return chain; },
+        or: () => chain,
         order: (...a: unknown[]) => { call.order = a; return chain; },
         limit: (n: number) => { call.limit = n; return chain; },
         maybeSingle: async () => { const r = result(); return Array.isArray(r.data) ? { data: r.data[0] ?? null, error: r.error } : r; },

@@ -12,6 +12,7 @@ import { queueSourceType } from "@/lib/jobs/link-out";
 import { takesApplicationsOffPlatform } from "@/lib/jobs/posting-apply-email";
 import { isThinScreenableTagSet } from "@/lib/match-tier";
 import type { MatchExplanation } from "@/lib/matching/score";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * Server-side Auto-Apply mechanics: what gets queued, what the caps say, and
@@ -242,6 +243,7 @@ export async function scanAndQueue(userId: string): Promise<ScanResult> {
       .select("id, source_type, status, organization_id, import_feed_id, apply_email, apply_link_kind")
       .in("id", jobIds)
       .eq("status", "open")
+      .or(OPEN_UNEXPIRED_FILTER)
       // 0202: a superseded duplicate is hidden everywhere public; this client bypasses RLS, so say it here.
       .is("superseded_at", null)
       // 0107, same reasoning as the freshness floor below: this is an

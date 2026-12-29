@@ -16,6 +16,7 @@ import {
 } from "./select";
 import type { StructuredResume } from "@/lib/resume/types";
 import type { SeniorityLevel } from "@/lib/jobs/types";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * send-138 — the run this alert fires from.
@@ -205,6 +206,7 @@ async function loadNewListablePostings(
     .from("job_postings")
     .select("id, title, company_name, location, posted_at, status, organization_id, unlisted_at, structured_jd, seniority")
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     // 0202: this client bypasses RLS, so a superseded duplicate must be excluded here.
     .is("superseded_at", null)
     .gte("created_at", sinceIso)

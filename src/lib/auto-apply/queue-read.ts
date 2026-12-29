@@ -2,6 +2,7 @@ import { AUTO_APPLY_MIN_SCORE } from "@/lib/auto-apply/config";
 import { isThinScreenableTagSet, screenableTagTotalFromExplanation } from "@/lib/match-tier";
 import { takesApplicationsOffPlatform } from "@/lib/jobs/posting-apply-email";
 import type { MatchExplanation } from "@/lib/matching/score";
+import { isOpen, type PostingDates } from "@/lib/jobs/posting-open";
 
 /**
  * Which pending queue rows the review page may LIST (send-506, A1).
@@ -36,10 +37,10 @@ export function isWellFormedExplanation(explanation: unknown): explanation is Ma
 }
 
 export function isListableQueueRow(
-  row: { job_postings: { status?: string | null; apply_email?: string | null; apply_link_kind?: string | null } | null },
+  row: { job_postings: (PostingDates & { apply_email?: string | null; apply_link_kind?: string | null }) | null },
   live: LiveScore | undefined,
 ): boolean {
-  if (row.job_postings?.status !== "open") return false;
+  if (!row.job_postings || !isOpen(row.job_postings)) return false;
   // PR-E2b: a queue row that predates the employer's switch to email is not offered: there is nothing to confirm inside Talentrah.
   if (takesApplicationsOffPlatform(row.job_postings)) return false;
   if (!live) return false;

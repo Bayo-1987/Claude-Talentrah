@@ -71,6 +71,7 @@ import { logCountryDefaultEvent } from "@/lib/jobs/country-events";
 import { pageMetadata } from "@/lib/seo/site";
 import { cachedJobLandingLinks, cachedOpenJobsPreview } from "@/lib/seo/public-jobs-cache";
 import { JobsPublicLanding } from "@/components/jobs/public-landing";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * send-484 — /jobs used to redirect every signed-out visitor to /login (a 307 from proxy.ts, before this
@@ -304,6 +305,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
        * and postings, so the common path is unchanged.
        */
       .eq("status", "open")
+      .or(OPEN_UNEXPIRED_FILTER)
       // The ambient 30-day floor applies (src/lib/jobs/freshness.ts) to every
       // DISCOVERY tab. It no longer applies to Saved (send-496): that tab is
       // the user's own set, built by buildSavedPostingsQuery with none of
@@ -336,6 +338,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
       .from("job_postings")
       .select(RANK_COLUMNS)
       .eq("status", "open")
+      .or(OPEN_UNEXPIRED_FILTER)
       .gte("posted_at", jobDateFilterSinceISO(posted));
     query = viewerOrgIds.length
       ? query.or(
@@ -370,6 +373,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
       .from("job_postings")
       .select(BOARD_AGGREGATE_COLUMNS)
       .eq("status", "open")
+      .or(OPEN_UNEXPIRED_FILTER)
       .gte("posted_at", jobDateFilterSinceISO(posted));
     query = viewerOrgIds.length
       ? query.or(
@@ -407,6 +411,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
       .from("job_postings")
       .select(FEED_COLUMNS, { count: "exact" })
       .eq("status", "open")
+      .or(OPEN_UNEXPIRED_FILTER)
       .gte("posted_at", jobDateFilterSinceISO(posted));
     query = viewerOrgIds.length
       ? query.or(
@@ -865,7 +870,7 @@ export default async function JobsPage({ searchParams }: { searchParams: SearchP
     // The same rows the /auto-apply page lists, by the same rule (open job, live score >= 80, not thin), so the banner's number can never disagree with the page it links to.
     fetchListablePending(supabase, user.id),
     feedPage && readBIds.length > 0
-      ? supabase.from("job_postings").select(FEED_COLUMNS).in("id", readBIds).eq("status", "open")
+      ? supabase.from("job_postings").select(FEED_COLUMNS).in("id", readBIds).eq("status", "open").or(OPEN_UNEXPIRED_FILTER)
       : Promise.resolve(null),
     feedPage ? Promise.resolve(null) : loadApplicantCounts(unpagedCards),
   ]);

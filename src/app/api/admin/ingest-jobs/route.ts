@@ -109,7 +109,7 @@ async function runAndRespond(trigger: "cron" | "manual") {
      * "open"` for anything it sees), just a pointless close-then-reopen on
      * every row this run refreshes.
      */
-    let staleSweep: { closed: number; error?: string; remaining?: number };
+    let staleSweep: { closed: number; pastDateClosed?: number; error?: string; remaining?: number };
     try {
       // Batched and time-boxed (see stale-sweep-limits): what does not fit is left, still eligible, for the next run.
       const sweepStartedAtMs = Date.now();
@@ -117,11 +117,12 @@ async function runAndRespond(trigger: "cron" | "manual") {
         shouldStop: () => Date.now() - sweepStartedAtMs >= STALE_SWEEP_MAX_MS || Date.now() - routeStartedAtMs >= STALE_SWEEP_LATEST_ROUTE_MS,
       });
       staleSweep = { closed: swept.closed };
+      if (swept.pastDateClosed) staleSweep.pastDateClosed = swept.pastDateClosed;
       if (swept.closed > 0) {
         // The ids only when there are few: thousands would be one log line the platform cuts off. A bulk close is listed by its closed_at instead.
         console.log(
           `[job-expiry] closed ${swept.closed} external posting(s) not re-confirmed by any source in over ` +
-            `${EXTERNAL_STALE_AFTER_HOURS}h, or manual imports past their expiry${swept.closed <= 200 ? `: ${swept.ids.join(", ")}` : ""}`,
+            `${EXTERNAL_STALE_AFTER_HOURS}h, or external postings past their closing date${swept.closed <= 200 ? `: ${swept.ids.join(", ")}` : ""}`,
         );
       }
       for (const failure of swept.failures ?? []) {
@@ -198,7 +199,7 @@ async function runAndRespond(trigger: "cron" | "manual") {
     console.log(
       `[job-ingest] ${trigger} run: sources=${results.length} upserted=${total} ` +
         `expired=${expiry.closed}${expiry.error ? ` (sweep failed: ${expiry.error})` : ""} ` +
-        `staleClosed=${staleSweep.closed}${staleSweep.error ? ` (sweep failed: ${staleSweep.error})` : ""} ` +
+        `staleClosed=${staleSweep.closed}${staleSweep.pastDateClosed ? ` (past date: ${staleSweep.pastDateClosed})` : ""}${staleSweep.error ? ` (sweep failed: ${staleSweep.error})` : ""} ` +
         `proactiveAlertsSent=${proactiveAlerts.sent}${proactiveAlerts.error ? ` (failed: ${proactiveAlerts.error})` : ""} ` +
         `failed=${failed.length}` +
         (failed.length ? ` — ${failed.map((r) => `${r.source}/${r.identifier}: ${r.error}`).join("; ")}` : ""),

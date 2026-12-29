@@ -48,8 +48,9 @@ import { IN_LIST_BATCH_SIZE } from "@/lib/supabase/in-list";
  * `ingestAllSources`' freshness sweep noticing the source stopped serving it,
  * never by a date on the row.
  *
- * ONE EXCEPTION, ADDED LATER AND NARROW: a MANUAL import (`external_source` starting "manual-", see MANUAL_IMPORT_SOURCE_PREFIX) has no source to go silent, so
- * `closeStaleExternalPostings` below closes an open manual row once its own `expires_at` has passed, and skips it in the 72-hour rule. No other external row is affected.
+ * SINCE EXPIRED-AT-READ (owner decision, 28 Dec 2026) EVERY JOB PAST ITS DATE CLOSES. This function is still internal-only; external rows are closed by date in
+ * `closeStaleExternalPostings` below: a MANUAL import (`external_source` starting "manual-", see MANUAL_IMPORT_SOURCE_PREFIX), which has no source to go silent and so is
+ * also skipped by the 72-hour rule, and any other external row whose source-stated date has passed, even while the source still lists it. Ingest does not reopen it.
  *
 
  * ── WHY CLOSE THE ROW RATHER THAN FILTER AT READ TIME ─────────────────────
@@ -140,11 +141,11 @@ export async function closeExpiredInternalPostings(
  * evidence window, just shorter here because the cadence this closure backs
  * up is shorter than the daily one that note was written against.
  *
- * ── WHY THIS NEVER TOUCHES `expires_at` ──────────────────────────────────
+ * ── WHY THIS NEVER WRITES `expires_at` ───────────────────────────────────
  *
  * `expires_at` on an external row is a fact a SOURCE stated (`validThrough`)
- * — see ingest.ts and job-posting-jsonld.ts — and this closure fires whether
- * or not one exists. Writing a value into it here would be inventing a
+ * — see ingest.ts and job-posting-jsonld.ts — and the 72-hour closure fires
+ * whether or not one exists. Writing a value into it here would be inventing a
  * `validThrough` no source ever published, exactly what the omit-don't-guess
  * rule forbids. This sweep changes `status` only.
  *
@@ -167,10 +168,12 @@ export const EXTERNAL_STALE_AFTER_HOURS = 72;
  */
 export const MANUAL_IMPORT_SOURCE_PREFIX = "manual-";
 
-/** Which of the sweep's two updates a failure belongs to: the 72-hour rule, or a manual import past its own expiry. */
-export type StaleSweepUpdate = "stale-72h" | "manual-expired";
+/** Which of the sweep's updates a failure belongs to: the 72-hour rule, a manual import past its own expiry, or any other external row past the date its source stated. */
+export type StaleSweepUpdate = "stale-72h" | "manual-expired" | "source-expired";
 
 export type StaleSweepResult = ExpirySweepResult & {
+  /** Present only when some closed under "source-expired": how many of `closed` those are. */
+  pastDateClosed?: number;
   /** Present only when an update failed. `closedBefore` is how many that update had closed when it failed; they stay closed. */
   failures?: Array<{ update: StaleSweepUpdate; closedBefore: number; message: string }>;
   /** Present only when the time budget stopped the sweep with rows still eligible. */
@@ -232,6 +235,7 @@ export async function closeStaleExternalPostings(
   // The manual rule: an open manual import past its own expires_at closes (status and closed_at only; expires_at is the importer's statement and is never written here).
   // A NULL or future expires_at compares false and stays open.
   const manualKey = `${MANUAL_IMPORT_SOURCE_PREFIX}%`;
+  // Every other external row past its source's date (`lte`: the exact instant is already closed, the same rule as posting-open.ts). A NULL date compares false.
 
   const rules = [
     {
@@ -301,21 +305,57 @@ export async function closeStaleExternalPostings(
           .like("external_source", manualKey)
           .lt("expires_at", now.toISOString()),
     },
+    {
+      update: "source-expired" as const,
+      read: (afterId: string | null) => {
+        const query = supabase
+          .from("job_postings")
+          .select("id")
+          .eq("source_type", "external")
+          .eq("status", "open")
+          .or(notManual)
+          .lte("expires_at", now.toISOString())
+          .order("id", { ascending: true })
+          .limit(IN_LIST_BATCH_SIZE);
+        return afterId === null ? query : query.gt("id", afterId);
+      },
+      close: (ids: string[]) =>
+        supabase
+          .from("job_postings")
+          .update(close)
+          .eq("source_type", "external")
+          .eq("status", "open")
+          .or(notManual)
+          .lte("expires_at", now.toISOString())
+          .in("id", ids)
+          .select("id"),
+      count: () =>
+        supabase
+          .from("job_postings")
+          .select("id", { count: "exact", head: true })
+          .eq("source_type", "external")
+          .eq("status", "open")
+          .or(notManual)
+          .lte("expires_at", now.toISOString()),
+    },
   ];
 
   const ids: string[] = [];
   const failures: NonNullable<StaleSweepResult["failures"]> = [];
   const stopped: Array<(typeof rules)[number]> = [];
+  let pastDateClosed = 0;
 
   for (const rule of rules) {
     const run = await closeInBatches(rule.read, rule.close, shouldStop);
     ids.push(...run.ids);
+    if (rule.update === "source-expired") pastDateClosed = run.ids.length;
     if (run.error !== undefined) failures.push({ update: rule.update, closedBefore: run.ids.length, message: run.error });
     if (run.stoppedEarly) stopped.push(rule);
   }
 
   const result: StaleSweepResult = { closed: ids.length, ids };
   if (failures.length > 0) result.failures = failures;
+  if (pastDateClosed > 0) result.pastDateClosed = pastDateClosed;
 
   // The budget can run out on what turns out to be the last batch, so ask what is actually left before saying it stopped early.
   if (stopped.length > 0) {

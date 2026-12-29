@@ -57,6 +57,7 @@ describe("Read A", () => {
     const b = bodyOf("rankWindowQuery");
     const clauses = [
       '.eq("status", "open")',
+      '.or(OPEN_UNEXPIRED_FILTER)',
       '.gte("posted_at", jobDateFilterSinceISO(posted))',
       "unlisted_at.is.null,organization_id.in.(${viewerOrgIds.join(\",\")}),admin_review_decision.eq.approved",
       'query.or("unlisted_at.is.null,admin_review_decision.eq.approved")',
@@ -119,7 +120,7 @@ describe("Read B", () => {
     const chains = all((n) => ts.isCallExpression(n) && n.getText().startsWith("supabase") && n.getText().includes('.in("id", readBIds)')) as ts.CallExpression[];
     const outer = chains.filter((c) => !chains.includes(c.parent.parent as ts.CallExpression));
     expect(outer, "one Read B").toHaveLength(1);
-    expect(flat(outer[0].getText())).toBe('supabase.from("job_postings").select(FEED_COLUMNS).in("id", readBIds).eq("status", "open")');
+    expect(flat(outer[0].getText())).toBe('supabase.from("job_postings").select(FEED_COLUMNS).in("id", readBIds).eq("status", "open").or(OPEN_UNEXPIRED_FILTER)');
     expect(flat(text)).toContain("const readBIds = feedPage ? pageReadIds(pageRanked.map((s) => s.job.id), promotedIds) : [];");
     expect(flat(text)).toContain("attachFullRows(pageRanked, (readB?.data ?? []) as FeedJobPosting[])");
   });
