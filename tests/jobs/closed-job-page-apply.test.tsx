@@ -212,3 +212,19 @@ describe("signed out", () => {
 it("open, with a failed careers link: the message is still shown", async () => {
   expect(await visit({ applyLink: "recheck-failed" })).toContain("careers link");
 });
+
+// SITEMAP-CAP, owner 29 Dec: JobPosting markup is emitted on employer jobs only. The rest of an outside job's page is as before.
+describe("JobPosting markup on the job page", () => {
+  const described = { description: "Own the queue and answer customers well.", location: "Lagos, Nigeria" };
+
+  it("an employer job still carries it", async () => {
+    const html = await visit({ posting: { ...described, source_type: "internal" }, signedIn: false });
+    expect(html).toContain('"@type":"JobPosting"');
+  });
+
+  it("an outside job carries none, and keeps its title and description", async () => {
+    const html = await visit({ posting: { ...described, source_type: "external", external_url: "https://careers.fixture.test/9" }, signedIn: false });
+    expect(html).not.toContain("JobPosting");
+    expect(html).toContain("Own the queue and answer customers well.");
+  });
+});

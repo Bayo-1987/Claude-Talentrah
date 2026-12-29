@@ -8,6 +8,7 @@ import { freshnessFloorISO } from "@/lib/jobs/freshness";
 import { TRACKED_COUNTRIES, COUNTRY_LANDING_SLUG, countryOrFilter } from "@/lib/jobs/country";
 import { openScholarshipFilter } from "@/lib/scholarships/close-instant";
 import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
+import { SITEMAP_MAX_URLS, sitemapJobs } from "@/lib/seo/sitemap-jobs";
 
 /**
  * The sitemap, generated rather than listed.
@@ -30,19 +31,20 @@ import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
  * `/mentorship/` disallow — still requires a session and is deliberately
  * absent.
  *
- * ── WHY THE JOBS AND SCHOLARSHIPS QUERIES ARE NOT CACHED ──────────────────
+ * ── WHAT IS CACHED ────────────────────────────────────────────────────────
  *
- * `status = 'open'` and `moderation_status = 'verified'` are the point in each
- * case. Postings close continuously through the ingest pipeline, and
- * scholarships are re-checked on a Mon/Wed/Fri schedule plus a daily expiry
- * sweep — a stale sitemap advertising a closed posting or an expired
- * scholarship is exactly the failure Google's own JobPosting guidance calls
- * out generalised to a second catalog: it asks that expired listings stop
- * being served, and a cached list would keep offering them for as long as the
- * cache lived. Filtering on `moderation_status` here is also the sitemap's own
- * defence in depth on top of RLS (0084) — even if this query ever ran with
- * elevated credentials, it would still only ever list what a signed-out
- * visitor can actually load.
+ * The jobs list is held for an hour (lib/seo/sitemap-jobs.ts): it is thousands
+ * of rows, a crawler's request is anonymous with a 3 second statement limit,
+ * and each fetch used to read the database again. A job that closes can stay
+ * listed for that hour; its page says it is closed and carries no markup. If
+ * the list cannot be read and none is held, this file FAILS rather than answer
+ * with no jobs. Everything else is read on each request.
+ *
+ * ── NO INVENTED DATES ─────────────────────────────────────────────────────
+ *
+ * `lastModified` is given only where a real date exists. Static and landing
+ * pages have none; "now" on every request told a crawler the dates here could
+ * not be trusted.
  */
 export const dynamic = "force-dynamic";
 
@@ -129,12 +131,17 @@ export const STATIC_PATHS: { path: string; priority: number; changeFrequency: Me
   { path: "/legal/data-cookie-notice", priority: 0.3, changeFrequency: "yearly" },
 ];
 
-export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const now = new Date();
+/** A landing page is listed only on a real count; one that cannot be read is left out, and said. A HEAD answer often carries no message, so the status is named. */
+const countOf =
+  (what: string) =>
+  ({ count, error, status }: { count: number | null; error: { message: string } | null; status: number }) => {
+    if (error) console.error(`[sitemap] could not count ${what}: ${error.message || `HTTP ${status}`}`);
+    return count ?? 0;
+  };
 
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticEntries: MetadataRoute.Sitemap = STATIC_PATHS.map((p) => ({
     url: absoluteUrl(p.path),
-    lastModified: now,
     changeFrequency: p.changeFrequency,
     priority: p.priority,
   }));
@@ -154,40 +161,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }));
 
   /*
-   * Failure here degrades to the static entries rather than throwing.
-   *
-   * A sitemap that 500s is worse than a short one: Google records the fetch
-   * failure against the site and stops asking as often. Logged rather than
-   * swallowed — the same rule applied to the Auto-Apply scan in #134, and for
-   * the same reason: a silently short sitemap looks identical to a site with
-   * no jobs.
+   * Every listable job, not the first 1,000 the server returns (SITEMAP-CAP). NOT caught, unlike the blocks below: a sitemap with no jobs looks like a site with no
+   * jobs, so a failed read with nothing held is a failed request. The freshness floor, the closing date and the unlisted rule are applied there.
    */
-  let jobEntries: MetadataRoute.Sitemap = [];
-  try {
-    const supabase = await createClient();
-    // Same 30-day floor as every other discovery surface
-    // (src/lib/jobs/freshness.ts) — a URL claimed here that /jobs/[id]
-    // itself now 404s for would be exactly the false claim this file's own
-    // header rules out.
-    const { data, error } = await supabase
-      .from("job_postings")
-      .select("id, posted_at")
-      // 0107: unlisted postings are never in the sitemap.
-      .is("unlisted_at", null)
-      .eq("status", "open")
-      .or(OPEN_UNEXPIRED_FILTER)
-      .gte("posted_at", freshnessFloorISO())
-      .order("posted_at", { ascending: false });
-    if (error) throw new Error(error.message);
-    jobEntries = (data ?? []).map((job) => ({
-      url: absoluteUrl(`/jobs/${job.id}`),
-      lastModified: new Date(job.posted_at),
-      changeFrequency: "daily" as const,
-      priority: 0.8,
-    }));
-  } catch (err) {
-    console.error("[sitemap] could not list open postings:", err);
-  }
+  const jobEntries: MetadataRoute.Sitemap = (await sitemapJobs()).map(([id, postedAt]) => ({
+    url: absoluteUrl(`/jobs/${id}`),
+    lastModified: new Date(postedAt),
+    changeFrequency: "daily" as const,
+    priority: 0.8,
+  }));
 
   /*
    * NO .eq("moderation_status", "verified") HERE, and that is deliberate,
@@ -271,7 +253,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           .or(OPEN_UNEXPIRED_FILTER)
           .eq("work_type", "remote")
           .gte("posted_at", jobFreshnessFloor)
-          .then(({ count }) => count ?? 0),
+          .then(countOf("remote jobs")),
 
         Promise.all(
           TRACKED_COUNTRIES.map((country) =>
@@ -285,7 +267,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
               .eq("work_type", "remote")
               .or(countryOrFilter(country))
               .gte("posted_at", jobFreshnessFloor)
-              .then(({ count }) => ({ country, count: count ?? 0 })),
+              .then((answer) => ({ country, count: countOf(`remote jobs in ${country}`)(answer) })),
           ),
         ),
 
@@ -300,7 +282,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
               .or(OPEN_UNEXPIRED_FILTER)
               .or(city.locationPatterns.map((p) => `location.ilike.${p}`).join(","))
               .gte("posted_at", jobFreshnessFloor)
-              .then(({ count }) => ({ city, count: count ?? 0 })),
+              .then((answer) => ({ city, count: countOf(`jobs in ${city.slug}`)(answer) })),
           ),
         ),
 
@@ -310,7 +292,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           .eq("moderation_status", "verified")
           .eq("funding_type", "full")
           .or(stillOpen)
-          .then(({ count }) => count ?? 0),
+          .then(countOf("fully funded scholarships")),
 
         Promise.all(
           Constants.public.Enums.scholarship_degree_level.map((level) =>
@@ -320,7 +302,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
               .eq("moderation_status", "verified")
               .contains("degree_levels", [level])
               .or(stillOpen)
-              .then(({ count }) => ({ level, count: count ?? 0 })),
+              .then((answer) => ({ level, count: countOf(`${level} scholarships`)(answer) })),
           ),
         ),
       ]);
@@ -328,7 +310,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     if (remoteCount >= LANDING_PAGE_MIN_ENTRIES) {
       landingPageEntries.push({
         url: absoluteUrl("/jobs/remote"),
-        lastModified: now,
         changeFrequency: "daily",
         priority: 0.7,
       });
@@ -338,7 +319,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       if (count >= LANDING_PAGE_MIN_ENTRIES) {
         landingPageEntries.push({
           url: absoluteUrl(`/jobs/remote/${COUNTRY_LANDING_SLUG[country]}`),
-          lastModified: now,
           changeFrequency: "daily",
           priority: 0.7,
         });
@@ -349,7 +329,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       if (count >= LANDING_PAGE_MIN_ENTRIES) {
         landingPageEntries.push({
           url: absoluteUrl(`/jobs/in/${city.slug}`),
-          lastModified: now,
           changeFrequency: "daily",
           priority: 0.7,
         });
@@ -359,7 +338,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     if (fullyFundedCount >= LANDING_PAGE_MIN_ENTRIES) {
       landingPageEntries.push({
         url: absoluteUrl("/scholarships/fully-funded"),
-        lastModified: now,
         changeFrequency: "weekly",
         priority: 0.6,
       });
@@ -369,7 +347,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       if (count >= LANDING_PAGE_MIN_ENTRIES) {
         landingPageEntries.push({
           url: absoluteUrl(`/scholarships/degree/${DEGREE_LEVEL_SLUG[level]}`),
-          lastModified: now,
           changeFrequency: "weekly",
           priority: 0.6,
         });
@@ -379,5 +356,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     console.error("[sitemap] could not list programmatic landing pages:", err);
   }
 
-  return [...staticEntries, ...postEntries, ...jobEntries, ...scholarshipEntries, ...landingPageEntries];
+  const entries = [...staticEntries, ...postEntries, ...jobEntries, ...scholarshipEntries, ...landingPageEntries];
+  if (entries.length > SITEMAP_MAX_URLS) console.error(`[sitemap] ${entries.length} URLs, over the ${SITEMAP_MAX_URLS} one file may hold: split the sitemap`);
+  return entries;
 }

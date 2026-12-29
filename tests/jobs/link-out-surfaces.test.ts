@@ -29,6 +29,7 @@ const ALLOWLIST: Record<string, string> = {
   "src/lib/jobs/expiry.ts": "the Talentrah expiry sweep: it now excludes imported postings explicitly (import_feed_id is null) and closes external ones through a separate path",
   "src/lib/jobs/ingest.ts": "the writer of aggregated (external) postings",
   "src/lib/jobs/job-columns.ts": "a list of column names, not a decision about a posting",
+  "src/lib/seo/sitemap-jobs.ts": "the sitemap's thin-job rule applies to outside (external) postings only; an employer's imported posting is stored internal and is never left out (owner, 29 Dec 2026), so storage type is the question, not where one applies",
   "src/lib/seo/landing-page-data.ts": "selects the columns (including import_feed_id); the label decision is in public-landing.tsx, which uses the predicate",
 };
 

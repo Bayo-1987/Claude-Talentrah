@@ -19,6 +19,11 @@ import { takesApplicationsOffPlatform } from "@/lib/jobs/posting-apply-email";
  *                applicantLocationRequirements, baseSalary, identifier,
  *                directApply
  *
+ * ── EMPLOYER JOBS ONLY (owner, 29 Dec 2026) ──────────────────────────────
+ *
+ * An outside (external) posting gets NO markup: it is another site's listing, and Google's job posting policy does not accept markup posted for an organisation without
+ * its authorisation. Its page is otherwise unchanged.
+ *
  * ── THE RULE THIS FILE IS BUILT AROUND ────────────────────────────────────
  *
  * Emit nothing rather than emit something invalid. A posting whose location
@@ -255,6 +260,7 @@ export function buildJobPostingJsonLd(job: JobPosting): Record<string, unknown> 
    * that has the URL from anywhere else does not consult the sitemap.
    */
   if (job.status !== "open") return null;
+  if (job.source_type !== "internal") return null;
 
   /*
    * A posting can be `open` and already past its expiry, for up to a day.
@@ -361,10 +367,10 @@ export function buildJobPostingJsonLd(job: JobPosting): Record<string, unknown> 
   }
 
   /*
-   * directApply is FALSE for external postings on purpose. Auto-Apply hands
-   * those off to the source site rather than submitting, and the detail page
-   * links out — so claiming a direct application flow would be untrue, and
-   * Google treats it as a quality signal it can check.
+   * directApply is FALSE whenever the application does not happen here (an
+   * imported posting that links out, or one that takes applications by email
+   * or on a career site): claiming a direct application flow would be untrue,
+   * and Google treats it as a quality signal it can check.
    */
   // An imported posting is `internal` in storage but applied for on the employer's own site: not a direct application either.
   // A posting whose applications arrive by email is not a direct application either (PR-E2b); the address itself never enters the structured data.

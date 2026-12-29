@@ -213,7 +213,8 @@ describe("the recommended properties, and the ones deliberately withheld", () =>
     // External postings are handed off to the source site, never submitted
     // here — claiming a direct flow would be untrue and Google checks it.
     expect(buildJobPostingJsonLd(base({ source_type: "internal" }))!.directApply).toBe(true);
-    expect(buildJobPostingJsonLd(base({ source_type: "external" }))!.directApply).toBe(false);
+    // SITEMAP-CAP, owner 29 Dec: an outside job gets no JobPosting markup at all.
+    expect(buildJobPostingJsonLd(base({ source_type: "external" }))).toBeNull();
   });
 });
 

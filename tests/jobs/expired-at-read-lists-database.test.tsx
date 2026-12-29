@@ -18,7 +18,8 @@ vi.mock("@/lib/jobs/sources.config");
 vi.mock("@/lib/jobs/sources/schema-org");
 vi.mock("@/lib/seo/og-card");
 vi.mock("@/lib/auth/require-user", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/auth/require-user")>()), requireUser: vi.fn(), getOptionalUser: vi.fn() }));
-vi.mock("next/cache");
+// The revalidations do nothing, and the data cache passes straight through: the sitemap reads its jobs through it.
+vi.mock("next/cache", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/cache")>()), revalidatePath: vi.fn(), revalidateTag: vi.fn(), unstable_cache: (read: unknown) => read }));
 vi.mock("@/lib/notifications/new-applicant/push-gates");
 const only = vi.hoisted(() => ({ filter: null as null | { table: string; column: string; value: string } }));
 vi.mock("@/lib/supabase/service-role", async (importOriginal) => {
@@ -130,7 +131,9 @@ async function insertPosting(over: Record<string, unknown>): Promise<string> {
     await admin
       .from("job_postings")
       .insert({
-        source_type: "external", title: title("nodate"), company_name: COMPANY, location: "Lagos, Nigeria", work_type: "remote", description: "A role invented for a test.",
+        source_type: "external", title: title("nodate"), company_name: COMPANY, location: "Lagos, Nigeria", work_type: "remote",
+        // Long enough for the sitemap, which leaves out a thin outside job.
+        description: "A role invented for a test. ".repeat(20),
         structured_jd: { skills: SKILLS, keywords: SKILLS }, external_url: `https://example.test/${randomUUID()}`, external_source: SOURCE, status: "open",
         posted_at: new Date().toISOString(), last_checked_at: new Date().toISOString(), dedup_fingerprint: `expired-read-${randomUUID()}`, ...over,
       } as never)

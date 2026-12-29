@@ -87,6 +87,8 @@ describe("sitemap: the landing-page counts use the same definition", () => {
     let rows: FakeScholarship[] = [row(c)];
     vi.doMock("@/lib/supabase/server", () => ({ createClient: async () => client(rows) }));
     vi.doMock("@/lib/blog/posts", () => ({ getAllPosts: async () => [] }));
+    // The jobs list is not this test's subject: one job, so the sitemap has its jobs.
+    vi.doMock("@/lib/seo/sitemap-jobs", () => ({ SITEMAP_MAX_URLS: 20_000, sitemapJobs: async () => [["00000000-0000-4000-8000-000000000001", "2026-10-01T00:00:00.000Z"]] }));
     const sitemap = (await import("@/app/sitemap")).default;
 
     const hasFullyFunded = async () => {
@@ -101,6 +103,7 @@ describe("sitemap: the landing-page counts use the same definition", () => {
     expect(await hasFullyFunded(), "at the instant").toBe(false);
     vi.doUnmock("@/lib/supabase/server");
     vi.doUnmock("@/lib/blog/posts");
+    vi.doUnmock("@/lib/seo/sitemap-jobs");
   });
 });
 

@@ -21,7 +21,7 @@ const ADDRESS = "careers@example.test";
 describe("structured data", () => {
   const job = (over: Record<string, unknown>) => ({
     id: "job-1", organization_id: "org-1", title: "Support Lead", company_name: "Acme", description: "<p>Do support work for customers across Nigeria.</p>", location: "Lagos, Nigeria", work_type: "onsite", employment_type: "full_time", status: "open",
-    source_type: "external", external_url: null, apply_email: ADDRESS, posted_at: new Date().toISOString(), expires_at: null, import_feed_id: null, organizations: { name: "Acme", website: null, logo_url: null }, ...over,
+    source_type: "internal", external_url: null, apply_email: ADDRESS, posted_at: new Date().toISOString(), expires_at: null, import_feed_id: null, organizations: { name: "Acme", website: null, logo_url: null }, ...over,
   });
   it.each([
     ["address only", job({})],
