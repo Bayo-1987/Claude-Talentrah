@@ -7,7 +7,7 @@ import { stripRedundantJobHeader } from "@/lib/seo/job-description-snippet";
 import { stripMarkdownToPlainText } from "@/lib/jobs/extract-jd";
 import { effectiveStatus, isOpen } from "@/lib/jobs/posting-open";
 import { acceptsApplications, jobPostingStatusMessage } from "@/lib/jobs/posting-status-message";
-import { jobForRequest, siblingPostingsFor, supersededTargetFor } from "./job-for-request";
+import { failPage, JOB_PAGE_READ_LIMIT_MS, jobForRequest, logFailedRead, siblingPostingsFor, supersededTargetFor } from "./job-for-request";
 import { isJobId } from "@/lib/jobs/job-id";
 import { buildJobPageTitle } from "@/lib/seo/job-page-title";
 import { BorderedCard, Button, EyebrowLabel, MatchTierBadge, buttonClasses } from "@/components/ui";
@@ -64,6 +64,22 @@ const EMPLOYMENT_LABEL: Record<string, string> = {
   contract: "Contract",
   internship: "Internship",
 };
+
+/** For something the page can be drawn without: after the read limit, draw it without. */
+async function orDoWithout<T>(read: string, value: Promise<T>, without: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<T>((resolve) => {
+    timer = setTimeout(() => {
+      logFailedRead(read, { code: "timeout" });
+      resolve(without);
+    }, JOB_PAGE_READ_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([value, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -228,6 +244,12 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
     notFound();
   }
 
+  // Backlink to whichever SEO landing pages (src/lib/seo/landing-pages.ts)
+  // THIS job actually belongs to, and only while each was live within the last 10 minutes —
+  // "explore more" closes the loop the landing pages open, without ever
+  // linking to a category that would 404. Started here, beside the reads below, so that waiting for it never adds to theirs.
+  const landingLinksRead = orDoWithout("category counts", relevantJobLandingLinks(cachedJobLandingLinks, job), []);
+
   const [baseResumeResult, applicationResult, screeningQuestionsResult, assessmentResult] = await Promise.all([
     /*
      * Skipped entirely when signed out rather than run and discarded. Both are
@@ -276,13 +298,15 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
   // send-364 — up to MAX_ASSESSMENT_FILES rows now, not one column. Depends
   // on assessmentRow.id, so it can't join the Promise.all above; only run
   // when an assessment actually exists. Also publicly readable, same shape.
-  const { data: assessmentFileRows } = assessmentRow
+  const { data: assessmentFileRows, error: assessmentFilesError } = assessmentRow
     ? await supabase
         .from("job_posting_assessment_files")
         .select("file_path, original_filename")
         .eq("job_posting_assessment_id", assessmentRow.id)
         .order("created_at", { ascending: true })
-    : { data: null };
+    : { data: null, error: null };
+  if (baseResumeError) logFailedRead("base resume", baseResumeError);
+  if (applicationResult.error) logFailedRead("application", applicationResult.error);
 
   if (!job) notFound();
 
@@ -291,9 +315,7 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
    * so there is no country in play here: "none".
    */
   const detailCountryState: CountryState = "none";
-  // Neither depends on the other — the log write only needs `user`/`job.id`
-  // already resolved above, and the landing-link lookup only needs
-  // `supabase`/`job` — so they run together instead of one after the other.
+  // The log write and the landing-link wait run together instead of one after the other.
   const [, landingLinks] = await Promise.all([
     user
       ? logCountryDefaultEvent({
@@ -303,11 +325,7 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
           jobPostingId: job.id,
         })
       : Promise.resolve(),
-    // Backlink to whichever SEO landing pages (src/lib/seo/landing-pages.ts)
-    // THIS job actually belongs to, and only while each was live within the last 10 minutes —
-    // "explore more" closes the loop the landing pages open, without ever
-    // linking to a category that would 404.
-    relevantJobLandingLinks(cachedJobLandingLinks, job),
+    landingLinksRead,
   ]);
 
   /*
@@ -355,6 +373,22 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
   const statusNow = effectiveStatus(job);
   const alreadyApplied =
     stage === "applied" || stage === "interviewing" || stage === "offer" || stage === "hired";
+
+  /*
+   * The screening questions and the assessment decide WHICH apply control the in-app branch below shows. Not knowing them, the page
+   * would offer the plain Apply button, and the apply action takes an application with no answers: so it fails instead. Where no
+   * in-app apply is offered (signed out, closed, applied, applied for elsewhere, no resume yet) the page does not need them.
+   */
+  const offersInAppApply = !!user && canApply && !alreadyApplied && !isExternal && !internalApplyEmail && !internalApplyLink && !!hasBaseResume;
+  for (const [read, error] of [
+    ["screening questions", screeningQuestionsResult.error],
+    ["assessment", assessmentResult.error],
+    ["assessment files", assessmentFilesError],
+  ] as const) {
+    if (!error) continue;
+    if (offersInAppApply) failPage(read, error);
+    logFailedRead(read, error);
+  }
 
   /*
    * JobPosting structured data — the thing that makes this posting eligible
