@@ -78,12 +78,12 @@ describe("the scan: filterQueueableJobs", () => {
 describe("the review list and the /jobs banner: isListableQueueRow", () => {
   const goodScore = { score: Math.max(AUTO_APPLY_MIN_SCORE, 90), explanation: { matchedSkills: ["a", "b", "c", "d", "e"], missingSkills: ["f"], seniorityAlignment: "match" } };
   it("a queue row whose job now takes email is not offered, and the same row without an address is (positive control)", () => {
-    expect(isListableQueueRow({ job_postings: { status: "open", apply_email: null } }, goodScore as never)).toBe(true);
-    expect(isListableQueueRow({ job_postings: { status: "open", apply_email: ADDRESS } }, goodScore as never)).toBe(false);
+    expect(isListableQueueRow({ job_postings: { status: "open", expires_at: null, apply_email: null } }, goodScore as never)).toBe(true);
+    expect(isListableQueueRow({ job_postings: { status: "open", expires_at: null, apply_email: ADDRESS } }, goodScore as never)).toBe(false);
   });
   it("the list read selects the column through the job embed (source)", () => {
     const src = readFileSync(path.join(process.cwd(), "src/lib/auto-apply/listable-pending.ts"), "utf8");
-    expect(src).toContain("job_postings(title, company_name, location, status, apply_email, apply_link_kind)");
+    expect(src).toContain("job_postings(title, company_name, location, status, expires_at, apply_email, apply_link_kind)");
   });
 });
 

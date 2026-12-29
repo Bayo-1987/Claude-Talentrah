@@ -288,7 +288,7 @@ export function PostedJobRow({
           `organizations.verified` column domain verification does — there is
           no separate "CAC-verified but not verified" state to check for.
         */}
-        {job.status === "open" &&
+        {statusNow === "open" &&
           !orgVerified &&
           !job.adminReviewRequestedAt &&
           !job.adminReviewDecision && (

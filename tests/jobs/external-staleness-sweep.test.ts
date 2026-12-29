@@ -238,11 +238,13 @@ describe("a manual import closes on its own expires_at", () => {
     expect((await readPosting(row.id)).status).toBe("open");
   });
 
-  it("a NON-manual external row past its expires_at is NOT closed by this rule (only the 72-hour rule applies to it)", async () => {
+  // EXPIRED-AT-READ (owner decision, 28 Dec 2026) reverses the earlier rule that only manual imports close on their date: every job past its date closes.
+  it("a NON-manual external row past its expires_at is closed too, even though its source re-confirmed it an hour ago", async () => {
     const row = await makeExternalPosting({ external_source: "greenhouse", expires_at: hoursAgo(5), last_checked_at: hoursAgo(1) });
     const swept = await closeStaleExternalPostings();
-    expect(swept.ids).not.toContain(row.id);
-    expect((await readPosting(row.id)).status).toBe("open");
+    expect(swept.ids).toContain(row.id);
+    expect(swept.pastDateClosed).toBeGreaterThanOrEqual(1);
+    expect((await readPosting(row.id)).status).toBe("closed");
   });
 
   it("an already closed manual row past its expires_at is not counted again", async () => {

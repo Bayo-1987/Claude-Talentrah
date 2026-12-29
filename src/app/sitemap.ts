@@ -7,6 +7,7 @@ import { Constants } from "@/lib/supabase/types";
 import { freshnessFloorISO } from "@/lib/jobs/freshness";
 import { TRACKED_COUNTRIES, COUNTRY_LANDING_SLUG, countryOrFilter } from "@/lib/jobs/country";
 import { openScholarshipFilter } from "@/lib/scholarships/close-instant";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * The sitemap, generated rather than listed.
@@ -174,6 +175,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       // 0107: unlisted postings are never in the sitemap.
       .is("unlisted_at", null)
       .eq("status", "open")
+      .or(OPEN_UNEXPIRED_FILTER)
       .gte("posted_at", freshnessFloorISO())
       .order("posted_at", { ascending: false });
     if (error) throw new Error(error.message);
@@ -266,6 +268,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           // 0107: unlisted postings are never in the sitemap.
           .is("unlisted_at", null)
           .eq("status", "open")
+          .or(OPEN_UNEXPIRED_FILTER)
           .eq("work_type", "remote")
           .gte("posted_at", jobFreshnessFloor)
           .then(({ count }) => count ?? 0),
@@ -278,6 +281,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
               // 0107: unlisted postings are never in the sitemap.
               .is("unlisted_at", null)
               .eq("status", "open")
+              .or(OPEN_UNEXPIRED_FILTER)
               .eq("work_type", "remote")
               .or(countryOrFilter(country))
               .gte("posted_at", jobFreshnessFloor)
@@ -293,6 +297,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
               // 0107: unlisted postings are never in the sitemap.
               .is("unlisted_at", null)
               .eq("status", "open")
+              .or(OPEN_UNEXPIRED_FILTER)
               .or(city.locationPatterns.map((p) => `location.ilike.${p}`).join(","))
               .gte("posted_at", jobFreshnessFloor)
               .then(({ count }) => ({ city, count: count ?? 0 })),

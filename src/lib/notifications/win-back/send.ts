@@ -12,6 +12,7 @@ import {
   type WinbackCandidate,
   type WinbackMatchedPosting,
 } from "./select";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * send-467's win-back cron run — see select.ts's own header for why this is
@@ -205,6 +206,7 @@ async function loadMatchedPostingsSince(
     )
     .eq("user_id", userId)
     .eq("job_postings.status", "open")
+    .or(OPEN_UNEXPIRED_FILTER, { referencedTable: "job_postings" })
     // 0202: a superseded duplicate is never emailed — this client bypasses RLS, so the policy does not do it.
     .is("job_postings.superseded_at", null)
     .gte("job_postings.posted_at", sinceIso)

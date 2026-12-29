@@ -104,3 +104,11 @@ describe("Path 3 — an already-verified organisation", () => {
     expect(html).not.toContain("Pending review");
   });
 });
+
+// EXPIRED-AT-READ: an open row past its closing date reads as closed, so it cannot be sent for review.
+describe("Path 3 — the closing date has passed", () => {
+  it("offers no Submit for review, while a date still ahead keeps it", () => {
+    expect(render({ expiresAt: new Date(Date.now() - 3_600_000).toISOString() })).not.toContain("Submit for review");
+    expect(render({ expiresAt: new Date(Date.now() + 3_600_000).toISOString() })).toContain("Submit for review");
+  });
+});

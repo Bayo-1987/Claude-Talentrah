@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { freshnessFloorISO } from "@/lib/jobs/freshness";
 import { JOB_DETAIL_COLUMNS } from "@/lib/jobs/job-columns";
 import { isJobId } from "@/lib/jobs/job-id";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * ONE loader call per request, not two. Next.js runs generateMetadata and the
@@ -95,6 +96,7 @@ export const siblingPostingsFor = cache(async (id: string, companyName: string) 
       .select("title, company_name, location, work_type")
       .eq("company_name", companyName)
       .eq("status", "open")
+      .or(OPEN_UNEXPIRED_FILTER)
       .neq("id", id)
       .limit(300);
     if (error) {

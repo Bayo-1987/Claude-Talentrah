@@ -7,6 +7,7 @@ import { deleteRescoredBelowFloor, splitByFloor } from "./floor-persist";
 import { freshnessFloorISO } from "@/lib/jobs/freshness";
 import { chunkInList } from "@/lib/supabase/in-list";
 import type { StructuredResume } from "@/lib/resume/types";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * send-latency-2 — the background scoring-refresh job docs/jobs-feed-
@@ -437,6 +438,7 @@ export async function runMatchScoreRefreshJob(opts: MatchScoreRefreshOptions = {
     .from("job_postings")
     .select("id, title, structured_jd, seniority, organization_id, created_at, score_inputs_changed_at")
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     // 0202: a superseded duplicate is hidden everywhere, so it is not scored either.
     .is("superseded_at", null)
     .gte("posted_at", freshnessFloorISO())

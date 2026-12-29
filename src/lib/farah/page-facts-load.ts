@@ -6,6 +6,7 @@ import { loadPublicScholarship } from "@/lib/scholarships/public";
 import type { Database, Tables } from "@/lib/supabase/types";
 import { buildPageFacts, type OpenScholarship, type PageFacts, type PageFactsInput, type ScoredJob, type TopMatch, type TrackedApplication } from "./page-facts";
 import type { FarahFactsKind } from "./chip-registry";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * The loaders behind the page facts. Everything about THIS user is read through the signed-in session client the caller hands in (never the service role), so the database's own row level security decides
@@ -33,6 +34,7 @@ async function loadTopMatches(supabase: Client, userId: string): Promise<{ ok: b
     .select("score, explanation, job_postings!inner(title, company_name, status)")
     .eq("user_id", userId)
     .eq("job_postings.status", "open")
+    .or(OPEN_UNEXPIRED_FILTER, { referencedTable: "job_postings" })
     .order("score", { ascending: false })
     .limit(TOP_MATCHES);
   if (error) return { ok: false, top: [] };

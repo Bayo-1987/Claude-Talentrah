@@ -4,6 +4,7 @@ import { JOB_SOURCES } from "@/lib/jobs/sources.config";
 import { externalSourceKey } from "@/lib/jobs/types";
 import { MAX_INDETERMINATE_RENEWAL_ATTEMPTS } from "@/lib/billing/renewals";
 import { RATE_LIMITS } from "@/lib/api/rate-limit";
+import { isOpen } from "@/lib/jobs/posting-open";
 
 /**
  * Operational visibility. READ ONLY — every function here is a SELECT.
@@ -300,7 +301,7 @@ export async function feedFreshness(): Promise<FeedFreshness[]> {
 
   const { data: postings, error } = await supabase
     .from("job_postings")
-    .select("external_source, status, last_checked_at");
+    .select("external_source, status, expires_at, last_checked_at");
   if (error) throw error;
 
   const observed = new Map<string, { postings: number; open: number; last: string | null }>();
@@ -308,7 +309,7 @@ export async function feedFreshness(): Promise<FeedFreshness[]> {
     const key = row.external_source ?? "(internal)";
     const entry = observed.get(key) ?? { postings: 0, open: 0, last: null };
     entry.postings += 1;
-    if (row.status === "open") entry.open += 1;
+    if (isOpen(row)) entry.open += 1;
     if (row.last_checked_at && (!entry.last || row.last_checked_at > entry.last)) {
       entry.last = row.last_checked_at;
     }

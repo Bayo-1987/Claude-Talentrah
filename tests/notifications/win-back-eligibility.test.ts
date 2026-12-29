@@ -84,6 +84,7 @@ vi.mock("@/lib/supabase/service-role", () => ({
           );
           return chain;
         },
+        or: () => chain, // EXPIRED-AT-READ: no fixture row is past a date
         // `.is(col, null)` — a column absent from a fixture row counts as null, as PostgREST reads it (0202's superseded_at).
         is: (col: string, val: unknown) => {
           rows = rows.filter((r) => (resolve_(r, col) ?? null) === val);

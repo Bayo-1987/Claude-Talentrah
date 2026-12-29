@@ -41,6 +41,7 @@ import { extractStructuredJd, SKILL_VOCABULARY } from "@/lib/jobs/extract-jd";
 import { parseScreeningQuestionsForm, reconcileScreeningQuestions } from "@/lib/employer/screening-questions";
 import { parseJobPostingAssessmentForm, reconcileJobPostingAssessment } from "@/lib/employer/job-posting-assessment";
 import { Constants, type Enums, type Json } from "@/lib/supabase/types";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * The only skill strings a client-submitted `skills` field is trusted for.
@@ -1274,6 +1275,7 @@ export async function requestJobReviewAction(jobId: string) {
     .eq("id", jobId)
     .eq("organization_id", organization.id)
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     .is("admin_review_requested_at", null);
 
   revalidatePath("/employer/jobs");

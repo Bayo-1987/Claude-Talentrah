@@ -5,6 +5,7 @@ import { getJdExtractionProvider } from "@/lib/llm/jd-extraction";
 import { isFeatureEnabled } from "@/lib/flags/read";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import type { StructuredJD } from "./types";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * Stage 8 "Step 1b" — docs/stage8-match-accuracy.md's own proposal section,
@@ -179,6 +180,7 @@ export async function enrichThinPostings(
     .from("job_postings")
     .select("id, description, structured_jd, posted_at")
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     // 0202: no LLM spend on a hidden duplicate.
     .is("superseded_at", null)
     .is("llm_enrichment_attempted_at", null)

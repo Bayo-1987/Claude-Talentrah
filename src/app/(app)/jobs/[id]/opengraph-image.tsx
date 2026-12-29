@@ -3,6 +3,7 @@ import { jobForRequest } from "./job-for-request";
 import { isJobId } from "@/lib/jobs/job-id";
 import { OG_CONTENT_TYPE, OG_IMAGE_SIZE, renderOgCard } from "@/lib/seo/og-card";
 import { dedupeMetaParts } from "@/components/jobs/job-card";
+import { isOpen } from "@/lib/jobs/posting-open";
 
 /**
  * The share card for one job posting — the single most-forwarded link on the
@@ -46,7 +47,7 @@ export default async function Image({ params }: { params: Promise<{ id: string }
      * as an opening. Same wording as the page, per the one-term-per-concept
      * rule; nothing here invents a fourth status label.
      */
-    eyebrow: data.status === "open" ? "Job opening" : "No longer open",
+    eyebrow: isOpen(data) ? "Job opening" : "No longer open",
     headline: data.title,
     // Company and where, deduped the same way the job card's own meta row
     // does it — a posting whose location IS the company name should not read

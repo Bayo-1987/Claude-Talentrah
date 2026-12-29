@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * Reads for the campaign screens. All go through the USER's client so the RLS
@@ -60,6 +61,7 @@ export async function listPromotableJobs(organizationId: string) {
     .select("id, title")
     .eq("organization_id", organizationId)
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     .order("created_at", { ascending: false });
   return (data ?? []) as { id: string; title: string }[];
 }

@@ -7,6 +7,7 @@ import { freshnessFloorISO } from "@/lib/jobs/freshness";
 import { countryFromSlug, countryOrFilter, type TrackedCountry } from "@/lib/jobs/country";
 import { openScholarshipFilter } from "@/lib/scholarships/close-instant";
 import { SCHOLARSHIP_READABLE_COLUMNS, type ScholarshipRow } from "@/lib/scholarships/columns";
+import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
  * Typed generically as `SupabaseClient<Database>` rather than the return
@@ -105,6 +106,7 @@ export async function loadRemoteJobs(
     // 0107: never list an unlisted posting.
     .is("unlisted_at", null)
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     .eq("work_type", "remote")
     .gte("posted_at", floor);
   if (countError) throw new Error(countError.message);
@@ -115,6 +117,7 @@ export async function loadRemoteJobs(
     // 0107: never list an unlisted posting.
     .is("unlisted_at", null)
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     .eq("work_type", "remote")
     .gte("posted_at", floor)
     .order("posted_at", { ascending: false })
@@ -153,6 +156,7 @@ export async function loadCountryRemoteJobs(
     // 0107: never list an unlisted posting.
     .is("unlisted_at", null)
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     .eq("work_type", "remote")
     .or(orFilter)
     .gte("posted_at", floor);
@@ -164,6 +168,7 @@ export async function loadCountryRemoteJobs(
     // 0107: never list an unlisted posting.
     .is("unlisted_at", null)
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     .eq("work_type", "remote")
     .or(orFilter)
     .gte("posted_at", floor)
@@ -194,6 +199,7 @@ export async function loadCityJobs(
     // 0107: never list an unlisted posting.
     .is("unlisted_at", null)
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     .or(orFilter)
     .gte("posted_at", floor);
   if (countError) throw new Error(countError.message);
@@ -204,6 +210,7 @@ export async function loadCityJobs(
     // 0107: never list an unlisted posting.
     .is("unlisted_at", null)
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     .or(orFilter)
     .gte("posted_at", floor)
     .order("posted_at", { ascending: false })
@@ -374,6 +381,7 @@ export async function loadOpenJobsPreview(supabase: Client, limit = 6): Promise<
     // 0107: never list an unlisted posting.
     .is("unlisted_at", null)
     .eq("status", "open")
+    .or(OPEN_UNEXPIRED_FILTER)
     .gte("posted_at", freshnessFloorISO())
     .order("posted_at", { ascending: false })
     .limit(limit);

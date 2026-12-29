@@ -36,6 +36,7 @@ vi.mock("@/lib/supabase/service-role", () => ({
       const chain: Record<string, unknown> = {
         select: () => chain,
         is: () => chain,
+        or: () => chain,
         order: () => chain,
         limit: () => chain,
         update: (p: Record<string, unknown>) => {
