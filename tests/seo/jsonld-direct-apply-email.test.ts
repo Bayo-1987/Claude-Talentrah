@@ -23,7 +23,7 @@ describe("directApply", () => {
     expect(text).not.toContain(ADDRESS);
     expect(text.toLowerCase()).not.toContain("mailto");
   });
-  it("is still false for an external posting", () => {
-    expect(buildJobPostingJsonLd(job({ source_type: "external", organization_id: null, external_url: "https://careers.acme.test/1" }))?.directApply).toBe(false);
+  it("gives an external posting no markup at all", () => {
+    expect(buildJobPostingJsonLd(job({ source_type: "external", organization_id: null, external_url: "https://careers.acme.test/1" }))).toBeNull();
   });
 });

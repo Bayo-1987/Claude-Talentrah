@@ -26,7 +26,7 @@ const job = (over: Partial<Job> = {}): Job =>
     expires_at: null,
     employment_type: "full_time",
     work_type: null,
-    source_type: "external",
+    source_type: "internal", // markup is emitted for employer jobs only (SITEMAP-CAP, 29 Dec)
     company_logo_url: null,
     status: "open",
     structured_jd: {},

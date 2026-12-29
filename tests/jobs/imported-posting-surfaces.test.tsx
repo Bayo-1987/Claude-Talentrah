@@ -101,11 +101,11 @@ describe("structured data", () => {
     id: "job-1", organization_id: "org-1", title: "Support Lead", company_name: "Acme", description: "<p>Do support work for customers across Nigeria.</p>", location: "Lagos, Nigeria", work_type: "onsite", employment_type: "full_time", status: "open",
     source_type: "internal", external_url: "https://careers.acme.test/1", posted_at: daysAgo(2), expires_at: null, import_feed_id: null, organizations: { name: "Acme", website: null, logo_url: null }, ...over,
   });
-  it("directApply is false for an imported posting, true for an ordinary internal one, false for an external one", () => {
+  it("directApply is false for an imported posting, true for an ordinary internal one; an external one has no markup", () => {
     const build = (over: Record<string, unknown>) => buildJobPostingJsonLd(job(over) as never) as { directApply?: boolean } | null;
     expect(build({ import_feed_id: FEED })?.directApply).toBe(false);
     expect(build({})?.directApply).toBe(true);
-    expect(build({ source_type: "external", organization_id: null })?.directApply).toBe(false);
+    expect(build({ source_type: "external", organization_id: null })).toBeNull();
   });
 });
 

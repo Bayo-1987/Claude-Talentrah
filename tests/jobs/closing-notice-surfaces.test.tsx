@@ -97,7 +97,7 @@ describe("structured data: validThrough only for a stated date", () => {
     location: "Lagos, Nigeria",
     work_type: "onsite",
     status: "open",
-    source_type: "external",
+    source_type: "internal",
     posted_at: new Date(NOW.getTime() - 2 * DAY).toISOString(),
     employment_type: "full_time",
     expires_at: "2026-11-24T12:00:00Z",

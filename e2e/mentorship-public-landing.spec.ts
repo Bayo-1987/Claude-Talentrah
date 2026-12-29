@@ -209,15 +209,16 @@ test.describe("sitemap's existing entries and error-degradation behavior still w
     expect(body).toContain("<loc>");
     expect(body).toMatch(/<loc>https?:\/\/[^<]*\/about<\/loc>/);
 
-    const { data: openJob } = await admin
+    // A seeded EMPLOYER posting: the sitemap leaves out thin outside jobs, and holds its job list for an hour, so an arbitrary open row need not be in it.
+    const { data: openJob, error } = await admin
       .from("job_postings")
       .select("id")
-      .eq("status", "open")
-      .is("unlisted_at", null)
+      .eq("company_name", "Zaria Digital")
+      .eq("title", "Backend Engineer (Node.js)")
       .limit(1)
       .maybeSingle();
-    if (openJob) {
-      expect(body).toContain(`/jobs/${openJob.id}`);
-    }
+    expect(error).toBeNull();
+    expect(openJob, "the seeded posting (npm run seed)").not.toBeNull();
+    expect(body).toContain(`/jobs/${openJob!.id}`);
   });
 });
