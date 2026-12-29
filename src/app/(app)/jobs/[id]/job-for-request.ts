@@ -6,6 +6,28 @@ import { isJobId } from "@/lib/jobs/job-id";
 import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
 
 /**
+ * How long the job page waits for any one read, with no retry. Above the database's own 3 s limit for a signed-out reader, so a slow statement comes back with its
+ * own error; what this catches is a wait for a connection (up to 10 s) or a request that never returns.
+ */
+export const JOB_PAGE_READ_LIMIT_MS = 4000;
+/** And for all of a client's reads together, because some follow one another (job, assessment, its files, what was submitted). Under the function's 15 s. */
+export const JOB_PAGE_DEADLINE_MS = 12000;
+
+const jobPageClient = () => createClient({ limit: { readMs: JOB_PAGE_READ_LIMIT_MS, totalMs: JOB_PAGE_DEADLINE_MS } });
+
+/** One line per failed read: which read, and why. Never a message that could carry an id or an address. */
+export function logFailedRead(read: string, error: { code?: string; message?: string }): void {
+  const why = /^(Timeout|Abort)Error/.test(error.message ?? "") ? "timeout" : error.code || "no code";
+  console.error(`[jobs] read failed: ${read} (${why})`);
+}
+
+/** A read the page cannot do without: the request fails (500, and error.tsx) rather than saying something it does not know. */
+export function failPage(read: string, error: { code?: string; message?: string }): never {
+  logFailedRead(read, error);
+  throw new Error("The job page could not be read");
+}
+
+/**
  * ONE loader call per request, not two. Next.js runs generateMetadata and the
  * default export in the SAME request and both need this row, so before this
  * fix each visit issued two separate `job_postings` queries — one narrow
@@ -43,12 +65,15 @@ import { OPEN_UNEXPIRED_FILTER } from "@/lib/jobs/posting-open";
  * decides whether this posting is visible: an unverified company's listing
  * (0027), and a removed one (0056), are both invisible here for the same
  * reason they are invisible in the feed.
+ *
+ * A read that FAILS throws. Only an answer with no row means there is no such job: reporting a timeout as "not found"
+ * told visitors and search engines that a live job was gone.
  */
 export const jobForRequest = cache(async (id: string) => {
-  const supabase = await createClient();
+  const supabase = await jobPageClient();
   // A segment that is not a UUID cannot name a row, and Postgres refuses it (22P02, answered 400): no query, no row, the page's ordinary 404.
   if (!isJobId(id)) return { supabase, data: null };
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("job_postings")
     /*
      * `organizations(verified)` is joined for ONE reason: the banner (0115).
@@ -65,6 +90,7 @@ export const jobForRequest = cache(async (id: string) => {
     .eq("id", id)
     .gte("posted_at", freshnessFloorISO())
     .maybeSingle();
+  if (error) failPage("job", error);
   return { supabase, data };
 });
 
@@ -72,12 +98,14 @@ export const jobForRequest = cache(async (id: string) => {
  * 0202 — where a SUPERSEDED duplicate's old URL should go. RLS hides the superseded row from the visitor (so
  * `jobForRequest` finds nothing), and this asks the one question they are allowed to have answered: is there an open
  * replacement, and what is its id. `superseded_job_target` returns only that id, never anything about either row, and
- * returns null unless the replacement is itself open and visible — so a dead end is a 404, not a redirect loop.
+ * returns null unless the replacement is itself open and visible — so a dead end is a 404, not a redirect loop. A FAILED
+ * lookup is not a dead end: it throws, so a superseded link is never answered 404 because the database was busy.
  */
 export const supersededTargetFor = cache(async (id: string): Promise<string | null> => {
   if (!isJobId(id)) return null;
-  const supabase = await createClient();
-  const { data } = await supabase.rpc("superseded_job_target", { p_id: id });
+  const supabase = await jobPageClient();
+  const { data, error } = await supabase.rpc("superseded_job_target", { p_id: id });
+  if (error) failPage("superseded job", error);
   return typeof data === "string" ? data : null;
 });
 
@@ -90,7 +118,7 @@ export const supersededTargetFor = cache(async (id: string): Promise<string | nu
 export const siblingPostingsFor = cache(async (id: string, companyName: string) => {
   // Fails soft like the rest of the title: any failure, an error answer or a rejected call, is "no siblings", and is logged once (a statement timeout here used to leave no trace).
   try {
-    const supabase = await createClient();
+    const supabase = await jobPageClient();
     const { data, error } = await supabase
       .from("job_postings")
       .select("title, company_name, location, work_type")
