@@ -7,8 +7,8 @@ name: Broken link check (production)
 #
 # SCHEDULE ONLY, NOT ON PUSH. Unlike migration-drift.yml, a broken link isn't
 # something a merge to main newly introduces in a way only the next push would
-# catch — it crawls the live production site over the network (453+ sitemap
-# entries plus a one-level crawl), which is the wrong thing to run on every
+# catch — it crawls the live production site over the network (the sitemap's
+# pages, job and scholarship pages sampled, plus a one-level crawl), which is the wrong thing to run on every
 # push per the script's own header and CLAUDE.md's CI-load guidance. A weekly
 # cadence is enough to catch pages that quietly rotted (a partner site
 # reshaping URLs, a scholarship listing pulled) without adding merge-time load.

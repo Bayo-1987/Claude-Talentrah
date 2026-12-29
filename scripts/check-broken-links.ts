@@ -10,7 +10,8 @@
  *
  * ── WHAT THIS CHECKS, AND WHY IN TWO PASSES ───────────────────────────────
  *
- * Pass 1: every URL `src/app/sitemap.ts` actually emits, pulled from the
+ * Pass 1: the URLs `src/app/sitemap.ts` actually emits (job and scholarship
+ * detail pages sampled, see SAMPLING below), pulled from the
  * real, live `/sitemap.xml` rather than re-implemented — that file's own
  * header already states its rule ("only URLs a signed-out visitor actually
  * receives a 200 for"), so the sitemap IS the canonical list of internal
@@ -21,10 +22,22 @@
  * declared URLs, but always against the production origin those URLs
  * actually point at (no env var here changes that; see site.ts).
  *
- * Pass 2: same-origin AND external links found by fetching every sitemap
- * page that actually returned 200, one level deep, deduplicated (the
- * masthead/footer alone repeats the same ~15 links on every one of 453+
- * pages, so re-checking those per-page would be almost all wasted work).
+ * Pass 2: same-origin AND external links found by fetching every checked
+ * sitemap page that actually returned 200, one level deep, deduplicated (the
+ * masthead/footer alone repeats the same ~15 links on every page, so
+ * re-checking those per-page would be almost all wasted work).
+ *
+ * ── SAMPLING ─────────────────────────────────────────────────────────────
+ *
+ * The sitemap lists thousands of job pages. A run checks at most 100 job
+ * detail pages (/jobs/<uuid>) and 100 scholarship detail pages, counted across
+ * BOTH passes, and every other URL. A fifth of each is kept for detail pages
+ * only a link leads to (not listed in the sitemap: closed or thin postings),
+ * which is where a dead link is likeliest. What links do not use of it goes back
+ * to listed pages, which pass 2 checks without following their links. The
+ * sample is seeded with the UTC date, so it changes from day to day and a run
+ * can be repeated. A skipped page, and any link only it carries, is not checked:
+ * the report says how many were skipped and never calls them OK.
  *
  * ── INTERNAL vs EXTERNAL SCOPE (this ticket's own open question, decided) ─
  *
@@ -40,8 +53,9 @@
  *
  * ── WHY THIS IS A SCRIPT, NOT A PER-PR CI JOB ──────────────────────────────
  *
- * This makes a real network request per URL — 453+ sitemap entries plus
- * however many unique internal/external links a one-level crawl turns up —
+ * This makes a real network request per checked URL — the sitemap's pages (job
+ * and scholarship detail pages sampled) plus however many unique
+ * internal/external links a one-level crawl turns up —
  * against the live production site. That's the wrong thing to run on every
  * push (CLAUDE.md's own CI section is exactly about not adding load a PR
  * didn't ask for), and a third-party site's temporary 500 has nothing to do
@@ -56,17 +70,31 @@
  * Env overrides:
  *   LINK_CHECK_SITEMAP_URL   default https://www.talentrah.com/sitemap.xml
  *   LINK_CHECK_CONCURRENCY   default 6 — concurrent in-flight requests
+ *   LINK_CHECK_SAMPLE        default 100 — detail pages per type; 0 checks all
+ *   LINK_CHECK_SEED          default the UTC date (YYYY-MM-DD)
  */
 import { config as loadEnv } from "dotenv";
 loadEnv({ path: ".env.local" });
 
-import { classifyUrl, extractLinks, parseSitemapUrls, type LinkCheckResult } from "./link-check";
+import { classifyUrl, DETAIL_KINDS, detailKind, extractLinks, parseSitemapUrls, sampleDetailPages, type DetailKind, type LinkCheckResult } from "./link-check";
 
 const SITEMAP_URL = process.env.LINK_CHECK_SITEMAP_URL ?? "https://www.talentrah.com/sitemap.xml";
 const CONCURRENCY = Math.max(1, Number(process.env.LINK_CHECK_CONCURRENCY ?? 6));
 const INTERNAL_TIMEOUT_MS = 12_000;
 const EXTERNAL_TIMEOUT_MS = 6_000;
 const USER_AGENT = "TalentrahLinkChecker/1.0 (+https://www.talentrah.com)";
+const DEFAULT_SAMPLE = 100;
+
+/** Detail pages per type: a whole number, 0 meaning all of them. */
+function sampleCap(raw: string | undefined): number {
+  const value = raw?.trim();
+  if (!value) return DEFAULT_SAMPLE;
+  if (/^\d+$/.test(value)) return Number(value);
+  console.error(`LINK_CHECK_SAMPLE is not a whole number; using ${DEFAULT_SAMPLE}.`);
+  return DEFAULT_SAMPLE;
+}
+
+const each = (count: (kind: DetailKind) => number) => Object.fromEntries(DETAIL_KINDS.map((kind) => [kind, count(kind)])) as Record<DetailKind, number>;
 
 async function mapWithConcurrency<T, R>(
   items: T[],
@@ -123,8 +151,22 @@ async function main() {
   }
   console.log(`${sitemapUrls.length} URLs in the sitemap.\n`);
 
-  console.log(`Checking sitemap URLs (concurrency ${CONCURRENCY})...`);
-  const sitemapResults = await mapWithConcurrency(sitemapUrls, CONCURRENCY, (url) =>
+  const cap = sampleCap(process.env.LINK_CHECK_SAMPLE);
+  const seed = process.env.LINK_CHECK_SEED?.trim() || new Date().toISOString().slice(0, 10);
+  const limit = cap === 0 ? Number.POSITIVE_INFINITY : cap;
+  console.log(
+    cap === 0
+      ? "Checking every detail page (LINK_CHECK_SAMPLE=0)."
+      : `Sampling detail pages: at most ${cap} job and ${cap} scholarship pages per run, seed ${seed} ` +
+          "(LINK_CHECK_SEED repeats a run; LINK_CHECK_SAMPLE=0 checks every page).",
+  );
+
+  // Pass 1 leaves a fifth of the cap for detail pages only a link leads to (see SAMPLING above).
+  const reserve = cap === 0 ? 0 : Math.floor(cap / 5);
+  const listed = sampleDetailPages(sitemapUrls, each(() => limit - reserve), seed);
+
+  console.log(`Checking ${listed.check.length} of ${sitemapUrls.length} sitemap URLs (concurrency ${CONCURRENCY})...`);
+  const sitemapResults = await mapWithConcurrency(listed.check, CONCURRENCY, (url) =>
     classifyUrl(url, fetch, { timeoutMs: INTERNAL_TIMEOUT_MS, userAgent: USER_AGENT }),
   );
 
@@ -138,12 +180,27 @@ async function main() {
     for (const u of external) externalToCrawl.add(u);
   }
 
-  console.log(
-    `\nCrawling one level deep: ${internalToCrawl.size} unique internal link(s), ` +
-      `${externalToCrawl.size} unique external link(s).`,
-  );
+  // The cap is for the whole run: what pass 1 did not take is what pass 2 may.
+  const takenByPassOne = each((kind) => listed.check.filter((url) => detailKind(url) === kind).length);
+  const linked = sampleDetailPages([...internalToCrawl], each((kind) => limit - takenByPassOne[kind]), seed);
+  const takenByLinks = each((kind) => linked.check.filter((url) => detailKind(url) === kind).length);
+  // Whatever the links did not use goes back to listed pages that pass 1 left out.
+  const toppedUp = sampleDetailPages(listed.skipped, each((kind) => limit - takenByPassOne[kind] - takenByLinks[kind]), seed);
+  const passTwo = [...linked.check, ...toppedUp.check];
+  const checkedUrls = [...listed.check, ...passTwo];
+  const skippedUrls = [...toppedUp.skipped, ...linked.skipped];
+  const checked = each((kind) => checkedUrls.filter((url) => detailKind(url) === kind).length);
+  const skipped = each((kind) => skippedUrls.filter((url) => detailKind(url) === kind).length);
 
-  const crawledInternal = await mapWithConcurrency([...internalToCrawl], CONCURRENCY, (url) =>
+  console.log(
+    `\nCrawling one level deep: ${linked.check.length} unique internal link(s), ` +
+      `${externalToCrawl.size} unique external link(s).` +
+      (toppedUp.check.length > 0 ? ` Plus ${toppedUp.check.length} more listed detail page(s), up to the cap.` : ""),
+  );
+  console.log(`Job detail pages: ${checked.job} checked, ${skipped.job} skipped.`);
+  console.log(`Scholarship detail pages: ${checked.scholarship} checked, ${skipped.scholarship} skipped.`);
+
+  const crawledInternal = await mapWithConcurrency(passTwo, CONCURRENCY, (url) =>
     classifyUrl(url, fetch, { timeoutMs: INTERNAL_TIMEOUT_MS, userAgent: USER_AGENT }),
   );
   const crawledExternal = await mapWithConcurrency([...externalToCrawl], CONCURRENCY, (url) =>
@@ -151,8 +208,8 @@ async function main() {
   );
 
   const allInternal = [
-    ...sitemapUrls.map((url, i) => ({ url, result: sitemapResults[i] })),
-    ...[...internalToCrawl].map((url, i) => ({ url, result: crawledInternal[i] })),
+    ...listed.check.map((url, i) => ({ url, result: sitemapResults[i] })),
+    ...passTwo.map((url, i) => ({ url, result: crawledInternal[i] })),
   ];
   const allExternal = [...externalToCrawl].map((url, i) => ({ url, result: crawledExternal[i] }));
 
@@ -166,13 +223,17 @@ async function main() {
   console.log("INTERNAL — sitemap + one level of same-origin links");
   console.log("=".repeat(72));
   if (brokenInternal.length === 0) {
-    console.log(`All ${allInternal.length} internal URLs OK (or a benign redirect chain).`);
+    console.log(`All ${allInternal.length} internal URLs checked are OK (or a benign redirect chain).`);
   } else {
     for (const { url, result } of brokenInternal) console.log(`${url}\n  ${describe(result)}`);
   }
   if (internalRedirects.length > 0) {
     console.log(`\n${internalRedirects.length} internal URL(s) resolve via a redirect chain (not failures, still listed):`);
     for (const { url, result } of internalRedirects) console.log(`${url}\n  ${describe(result)}`);
+  }
+
+  if (skippedUrls.length > 0) {
+    console.log(`\n${skippedUrls.length} detail page(s) were NOT checked this run: nothing is known about them, or about links only they carry.`);
   }
 
   console.log("\n" + "=".repeat(72));
@@ -187,7 +248,8 @@ async function main() {
   console.log("\n" + "=".repeat(72));
   console.log(
     `SUMMARY: ${allInternal.length} internal URLs checked, ${brokenInternal.length} broken. ` +
-      `${allExternal.length} external URLs checked, ${externalIssues.length} reported (non-blocking).`,
+      `${allExternal.length} external URLs checked, ${externalIssues.length} reported (non-blocking). ` +
+      `Not checked: ${skipped.job} job and ${skipped.scholarship} scholarship detail pages.`,
   );
 
   if (brokenInternal.length > 0) {

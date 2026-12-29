@@ -10,6 +10,7 @@
  * 200, a 404, a redirect chain, a soft-404, a network error) with a fixture
  * `fetchImpl` instead of a live server.
  */
+import { createHash } from "node:crypto";
 
 /** Parses a sitemap.xml document's <loc> entries into a plain URL list. */
 export function parseSitemapUrls(xml: string): string[] {
@@ -169,6 +170,46 @@ export async function classifyUrl(
   }
 
   return { url, kind: "too-many-redirects", chain };
+}
+
+/* ────────────────────────────────────────────────────────────────────────────
+ * LINK-CHECK-SITEMAP-SIZE — sampling detail pages.
+ *
+ * The sitemap lists thousands of job pages, too many to fetch every week. A run checks a sample of job and scholarship DETAIL pages and every other page. The sample is
+ * seeded: the same seed picks the same pages, so a finding can be reproduced, and a new seed (by default, each new day) picks others.
+ * ────────────────────────────────────────────────────────────────────────── */
+
+export const DETAIL_KINDS = ["job", "scholarship"] as const;
+export type DetailKind = (typeof DETAIL_KINDS)[number];
+
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+/** The two shapes src/app/sitemap.ts writes. `/jobs/remote` or `/scholarships/degree/msc` are not detail pages. */
+const DETAIL_PATHS: Record<DetailKind, RegExp> = {
+  job: new RegExp(`^/jobs/${UUID}/?$`, "i"),
+  scholarship: new RegExp(`^/scholarships/${UUID}/?$`, "i"),
+};
+
+/** Null for any other page, and for an entry that is not a URL (which is then checked, and reported as the error it is). */
+export function detailKind(url: string): DetailKind | null {
+  if (!URL.canParse(url)) return null;
+  const { pathname } = new URL(url);
+  return DETAIL_KINDS.find((kind) => DETAIL_PATHS[kind].test(pathname)) ?? null;
+}
+
+/**
+ * `check`: every page that is not a detail page, and up to `budget[kind]` detail pages of each kind, those with the lowest hash of seed and URL (so the choice does not
+ * depend on the order they arrive in). `skipped`: the rest. Order within each list follows `urls`.
+ */
+export function sampleDetailPages(urls: string[], budget: Record<DetailKind, number>, seed: string): { check: string[]; skipped: string[] } {
+  const rank = (url: string) => createHash("sha256").update(`${seed}\n${url}`).digest("hex");
+  const chosen = new Set<string>();
+  for (const kind of DETAIL_KINDS) {
+    const ofKind = urls.filter((url) => detailKind(url) === kind).map((url) => ({ url, rank: rank(url) }));
+    ofKind.sort((a, b) => (a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0));
+    for (const { url } of ofKind.slice(0, budget[kind])) chosen.add(url);
+  }
+  const taken = (url: string) => detailKind(url) === null || chosen.has(url);
+  return { check: urls.filter(taken), skipped: urls.filter((url) => !taken(url)) };
 }
 
 /* ────────────────────────────────────────────────────────────────────────────
