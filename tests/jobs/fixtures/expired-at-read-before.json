@@ -1,0 +1,13 @@
+{
+  "apply_job_supersession(text[])": "4f8849bd23c77ad1ea5f5b6a4d880dda",
+  "auto_apply_claim_submission(uuid,uuid,integer,integer,integer,integer,boolean)": "ab21b84e2e0c909ac3eb84f379895afb",
+  "create_interview_offer(uuid,uuid,text,text,jsonb)": "610c6994f640c1fb18b1ac9f2d18f7fa",
+  "interview_offer_state(uuid)": "c3dfe884ee10912d0ff02a1fa73f28fc",
+  "job_landing_facet_counts(timestamp with time zone)": "cdf614cfdddf7de106b702e30e44d762",
+  "job_posting_claim_candidates(uuid)": "2b58b6585968ab6de1847e24396beef5",
+  "job_search_private.matching_open_posting_ids(text,timestamp with time zone,job_source_type)": "bc3fa7e67148f1b68c82d99845a2d820",
+  "job_supersession_plan(text[])": "f2f850f42d9892667d7481b3abfe6768",
+  "promoted_jobs(integer,work_type[],seniority_level[],integer)": "b3f33388cec5727405de79d804c61a4b",
+  "search_job_postings(text,timestamp with time zone,job_source_type,work_type[],seniority_level[],uuid[])": "adfbd7a0751c692679f67ec21bc56dcb",
+  "superseded_job_target(uuid)": "c2fc05e5b86496459ae358f8bd5a507a"
+}
