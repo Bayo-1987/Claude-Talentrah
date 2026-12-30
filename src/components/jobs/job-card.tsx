@@ -203,6 +203,8 @@ export function JobCard({
               */}
               <Link
                 href={`/jobs/${job.id}`}
+                // No job page is fetched before a click, on any list (isJobPagePath).
+                prefetch={false}
                 data-ad-click={isSponsored ? "true" : undefined}
                 className="inline-flex min-h-6 items-center text-ink no-underline hover:text-rust hover:underline"
               >
@@ -390,7 +392,7 @@ export function JobCard({
               )}
               {/* No company link and no usable address: a lone "Mark as applied" would give the seeker no way to apply. The job page has the full posting. Not an ad click. */}
               {!job.external_url && !applyEmail && (
-                <Link href={`/jobs/${job.id}`} className={CARD_PRIMARY_LINK_CLASS}>
+                <Link href={`/jobs/${job.id}`} prefetch={false} className={CARD_PRIMARY_LINK_CLASS}>
                   See how to apply
                 </Link>
               )}

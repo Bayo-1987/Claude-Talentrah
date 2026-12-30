@@ -23,7 +23,7 @@ import { JOB_PAGE_DEADLINE_MS, JOB_PAGE_READ_LIMIT_MS, jobForRequest, superseded
 import { createClient } from "@/lib/supabase/server";
 
 type Fault = "timeout" | "unavailable" | "hang";
-type Read = "job" | "superseded" | "siblings" | "resume" | "application" | "questions" | "assessment" | "files";
+type Read = "job" | "superseded" | "siblings" | "resume" | "application" | "questions" | "assessment" | "files" | "submission";
 
 const ID = "00000000-0000-4000-8000-00000000a001";
 const TARGET = "00000000-0000-4000-8000-00000000a002";
@@ -65,6 +65,7 @@ function readOf(url: URL): Read {
     job_posting_screening_questions: "questions",
     job_posting_assessments: "assessment",
     job_posting_assessment_files: "files",
+    application_assessment_submissions: "submission",
   } as Record<string, Read>)[path];
 }
 
@@ -72,7 +73,7 @@ const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body
 
 beforeEach(() => {
   faults = {};
-  rows = { job: [posting()], superseded: null, siblings: [], resume: [], application: [], questions: [], assessment: [], files: [] };
+  rows = { job: [posting()], superseded: null, siblings: [], resume: [], application: [], questions: [], assessment: [], files: [], submission: [] };
   asked = [];
   h.session = null;
   h.links = async () => [];
@@ -254,13 +255,14 @@ describe("questions and assessment: no apply control that skips them", () => {
     expect(await outcome(render)).toBe("error");
   });
 
-  it.each(["questions", "assessment"] as Read[])("signed out, a failed %s read still draws the page: nothing can be applied there", async (read) => {
+  it.each(["questions", "assessment"] as Read[])("signed out, the %s read is not made, so its failure cannot touch the page", async (read) => {
     faults[read] = "timeout";
     const spy = log();
     const html = await render();
     expect(html).toContain("Welder");
     expect(html).not.toContain("SCREENING-AND-ASSESSMENT-FORM");
-    expect(spy).toHaveBeenCalledTimes(1);
+    expect(asked).not.toContain(read);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it("a link-out job draws for a signed-in reader too: its apply control asks no questions", async () => {
@@ -278,4 +280,78 @@ describe("questions and assessment: no apply control that skips them", () => {
     expect(await outcome(render)).toBe("ok");
     expect(spy.mock.calls.map((c) => String(c[0]))).toEqual([`[jobs] read failed: ${read === "resume" ? "base resume" : "application"} (57014)`]);
   });
+});
+
+/**
+ * JOB-PAGE-PREFETCH-AND-EXTRA-READS: the questions, the assessment and its files are read only for a reader the page can use them
+ * for. A crawler, a signed-out visitor and every reader of an outside job cost three reads less.
+ */
+describe("the questions, assessment and file reads are made only where the page uses them", () => {
+  const THREE: Read[] = ["questions", "assessment", "files"];
+  const made = () => asked.filter((r) => THREE.includes(r)).sort();
+  const gate = () => {
+    rows.questions = [{ id: "q-1", question_text: "Do you weld?", question_type: "yes_no", required: true }];
+    rows.assessment = [{ id: "as-1", title: "Weld test", instructions: null, exercise_link: null, required: true }];
+  };
+  const outside = () => (rows.job = [{ ...posting(), source_type: "external", external_url: "https://careers.fixture.test/1" }]);
+  const imported = () => (rows.job = [{ ...posting(), import_feed_id: "11111111-1111-4111-8111-111111111111", external_url: "https://careers.fixture.test/2" }]);
+  const byEmail = () => (rows.job = [{ ...posting(), apply_email: ["careers", "example.test"].join(String.fromCharCode(64)) }]);
+  const applied = () => {
+    rows.application = [{ id: "a-1", stage: "applied" }];
+    rows.submission = [{ id: "s-1", application_assessment_response_files: [{ original_filename: "cv.pdf" }] }];
+  };
+
+  it.each([
+    ["an employer's job", () => {}],
+    ["an outside job", outside],
+    ["an imported job", imported],
+  ] as Array<[string, () => unknown]>)("signed out, %s: none of the three, and the job is drawn", async (_, arrange) => {
+    gate();
+    arrange();
+    expect(await render()).toContain("Welder");
+    expect(made()).toEqual([]);
+  });
+
+  it.each([
+    ["an outside job", outside],
+    ["an imported job", imported],
+    ["an employer's job taking email, not applied to", byEmail],
+  ] as Array<[string, () => unknown]>)("signed in, %s: none of the three", async (_, arrange) => {
+    signedIn();
+    gate();
+    arrange();
+    expect(await render()).not.toContain("SCREENING-AND-ASSESSMENT-FORM");
+    expect(made()).toEqual([]);
+  });
+
+  it("signed in, an employer's gated job: all three, and the form", async () => {
+    signedIn();
+    gate();
+    expect(await render()).toContain("SCREENING-AND-ASSESSMENT-FORM");
+    expect(made()).toEqual(["assessment", "files", "questions"]);
+  });
+
+  it.each([
+    ["an open job", () => {}],
+    ["a job that has since closed", () => (rows.job = [{ ...posting(), status: "closed" }])],
+    ["a job that now takes email", byEmail],
+  ] as Array<[string, () => unknown]>)("applied, %s: still says what was submitted", async (_, arrange) => {
+    signedIn();
+    gate();
+    applied();
+    arrange();
+    const html = await render();
+    expect(html).toContain("Submitted with cv.pdf");
+    expect(made()).toEqual(["assessment", "files", "questions"]);
+  });
+
+  it("the three still run beside the other reads, not after them", async () => {
+    signedIn();
+    faults.application = "hang";
+    faults.questions = "hang";
+    log();
+    const start = Date.now();
+    expect(await outcome(render)).toBe("error");
+    expect(Date.now() - start).toBeLessThan(JOB_PAGE_READ_LIMIT_MS + 1500); // one limit, not one after the other
+  }, 20000);
 });

@@ -6,6 +6,7 @@ import { syncBadge } from "@/components/notifications/badge";
 import { createBellController, type BellState } from "@/components/notifications/bell-controller";
 import { formatUnreadCount } from "@/lib/notifications/inbox/format";
 import { safeInternalPath } from "@/lib/notifications/inbox/links";
+import { isJobPagePath } from "@/lib/jobs/job-id";
 import type { InboxItem } from "@/lib/notifications/inbox/service";
 
 /**
@@ -75,7 +76,7 @@ export function BellView({
                 return (
                   <li key={item.id} data-unread={item.read ? undefined : "true"} className={`border-b border-line last:border-b-0 ${item.read ? "" : "border-l-[3px] border-l-rust"}`}>
                     {href ? (
-                      <Link href={href} onClick={() => onOpenItem(item.id)} className={className}>
+                      <Link href={href} prefetch={isJobPagePath(href) ? false : null} onClick={() => onOpenItem(item.id)} className={className}>
                         {inner}
                       </Link>
                     ) : (
