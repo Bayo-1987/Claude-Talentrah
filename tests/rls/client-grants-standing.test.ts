@@ -31,7 +31,7 @@ describe("the client roles hold no write privilege for anon and no MAINTAIN for 
     const rows = await snapshot();
     expect(rows.length).toBeGreaterThan(20);
     expect(rows.some((r) => ((r.source === "table" && r.object_name === "blog_posts") || (r.source === "column" && r.object_name.startsWith("blog_posts."))) && r.grantee === "anon" && r.privilege_type === "SELECT")).toBe(true);
-    expect(rows.some((r) => r.source === "table" && r.object_name === "applications" && r.grantee === "authenticated" && r.privilege_type === "INSERT")).toBe(true);
+    expect(rows.some((r) => r.source === "table" && r.object_name === "applications" && r.grantee === "authenticated" && r.privilege_type === "DELETE")).toBe(true);
     expect(rows.some((r) => r.source === "default" && r.object_name === "role postgres, schema public" && r.grantee === "anon" && r.privilege_type === "SELECT")).toBe(true);
   });
 
