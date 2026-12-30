@@ -8,6 +8,14 @@ import type { Enums } from "@/lib/supabase/types";
 import { isTrackerStage } from "@/lib/tracker/stages";
 import { submittedValues } from "@/lib/forms/keep-input";
 import type { TrackerActionState } from "./tracker-state";
+import { APPLIED_STAGES, FORM_REQUIRED_MESSAGE, hasRequiredItems, readApplicationForm } from "./application-form";
+
+const CHECK_FAILED = "Couldn't check this job. Please try again.";
+
+function couldNotCheck(applicationId: string, detail: string): TrackerActionState {
+  console.error(`[tracker] could not check the job before a stage change (application ${applicationId}): ${detail}`);
+  return { status: "error", message: CHECK_FAILED };
+}
 
 async function getAuthedUserId() {
   const supabase = await createClient();
@@ -89,9 +97,9 @@ export async function updateStageAction(applicationId: string, _prev: TrackerAct
   const stage = String(formData.get("stage") ?? "") as Enums<"application_stage">;
   const expectedStage = String(formData.get("expectedStage") ?? "");
 
-  const { data: existing } = await supabase
+  const { data: existing, error: existingError } = await supabase
     .from("applications")
-    .select("applied_at, stage")
+    .select("applied_at, stage, job_posting_id")
     .eq("id", applicationId)
     .eq("user_id", userId)
     .single();
@@ -114,12 +122,25 @@ export async function updateStageAction(applicationId: string, _prev: TrackerAct
     | Enums<"application_stage">
     | undefined;
 
+  /*
+   * An application on an employer's job with required items is made on the job page. For a card never applied for, the stages
+   * that mean "applied" are refused here, and Rejected and Archived move it without making it one.
+   */
+  let appliedAt = existing?.applied_at ?? (stage === "saved" ? null : new Date().toISOString());
+  if (existingError && existingError.code !== "PGRST116") return couldNotCheck(applicationId, existingError.message);
+  if (existing && !existing.applied_at && existing.job_posting_id && stage !== "saved") {
+    const form = await readApplicationForm(supabase, existing.job_posting_id);
+    if (!form) return { status: "error", message: CHECK_FAILED };
+    // A closed or removed job is the person's own record of what happened, as before.
+    if (form.accepting && hasRequiredItems(form)) {
+      if (APPLIED_STAGES.has(stage)) return { status: "error", message: FORM_REQUIRED_MESSAGE };
+      appliedAt = null;
+    }
+  }
+
   let query = supabase
     .from("applications")
-    .update({
-      stage,
-      applied_at: existing?.applied_at ?? (stage === "saved" ? null : new Date().toISOString()),
-    })
+    .update({ stage, applied_at: appliedAt })
     .eq("id", applicationId)
     .eq("user_id", userId);
   if (guardStage) query = query.eq("stage", guardStage);

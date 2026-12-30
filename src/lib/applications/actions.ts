@@ -16,6 +16,17 @@ import { notifyFirstApplicant } from "@/lib/employer/new-applicants/instant";
 import { notifyNewApplicant } from "@/lib/notifications/new-applicant/notify";
 import { takesApplicationsByEmail, takesApplicationsOffPlatform } from "@/lib/jobs/posting-apply-email";
 import { defaultInstantDeps } from "@/lib/employer/new-applicants/deps";
+import {
+  hasApplied,
+  formProblem,
+  hasAssessmentResponse,
+  hasRequiredItems,
+  readApplicationForm,
+  type AssessmentResponseInput,
+  type ScreeningAnswerInput,
+} from "./application-form";
+
+export type { AssessmentResponseFileInput, AssessmentResponseInput, ScreeningAnswerInput } from "./application-form";
 
 async function getAuthedUserId() {
   const supabase = await createClient();
@@ -99,10 +110,14 @@ function backToTheJobPage(jobId: string): never {
   redirect(`/jobs/${jobId}`);
 }
 
+/** Why nothing was written: the job takes no applications, or its form is not satisfied by what was sent, or it could not be checked. */
+type Refusal = { refused: "closed" } | { refused: "form"; problem: string } | { refused: "check" };
+
 async function performInAppApply(
   jobId: string,
   countryState: CountryState,
-): Promise<{ applicationId: string } | { refused: true }> {
+  submitted: { fromForm: boolean; answers: unknown; response?: unknown },
+): Promise<{ applicationId: string } | Refusal> {
   const { supabase, userId } = await getAuthedUserId();
 
   /*
@@ -145,28 +160,37 @@ async function performInAppApply(
   // making a click on Apply pay for three round-trips in sequence (1-then-2)
   // instead of the one this button's own CTA-latency fix (Button/IconButton
   // now show a real pending state via useFormStatus) still can't hide.
-  const [{ data: baseResume, error: baseResumeError }, { data: existing }, snapshot, { data: postingRow, error: postingError }] = await Promise.all([
+  const [{ data: baseResume, error: baseResumeError }, { data: existing }, snapshot, { data: postingRow, error: postingError }, form] = await Promise.all([
     supabase.from("resumes").select("id").eq("user_id", userId).eq("is_base", true).maybeSingle(),
     supabase
       .from("applications")
-      .select("id")
+      .select("id, stage, applied_at")
       .eq("user_id", userId)
       .eq("job_posting_id", jobId)
       .maybeSingle(),
     loadJobSnapshot(supabase, jobId),
     // PR-E2b: a job whose applications arrive by email takes none inside Talentrah. Read in the same parallel block, so the Apply click pays no extra round trip.
     supabase.from("job_postings").select("apply_email, apply_link_kind, status, expires_at").eq("id", jobId).maybeSingle(),
+    // The job's screening questions and assessment, read beside the rest for the same reason.
+    readApplicationForm(supabase, jobId),
   ]);
 
   // Fail closed: if the read of the job's address failed we do not know whether it takes email, so nothing is written. The database's own text goes to the log, never to the person.
   if (postingError) {
     console.error(`[performInAppApply] could not read the job's apply method for job ${jobId}, user ${userId}:`, postingError.message);
-    throw new Error(CHECK_FAILED_MESSAGE);
+    return { refused: "check" };
   }
-  if (takesNoApplications(postingRow)) return { refused: true };
+  if (takesNoApplications(postingRow)) return { refused: "closed" };
   // PR-E4: "off platform" is an address OR a career-site link; each gets its own plain sentence.
   if (takesApplicationsOffPlatform(postingRow)) {
     throw new Error(takesApplicationsByEmail(postingRow) ? APPLY_BY_EMAIL_MESSAGE : APPLY_ON_COMPANY_SITE_MESSAGE);
+  }
+
+  // The application form, before anything is written. Answers that are sent are always checked. The plain action sends none, and someone who has already applied is not asked for them again.
+  if (submitted.fromForm || !hasApplied(existing)) {
+    if (!form) return { refused: "check" };
+    const problem = form.inApp ? formProblem(form, submitted.answers, submitted.response, userId) : null;
+    if (problem) return { refused: "form", problem };
   }
 
   // A missing resume is a legitimate state (resume_id just stays null below)
@@ -298,50 +322,11 @@ async function performInAppApply(
  * logCountryDefaultEvent itself and cannot fail the apply.
  */
 export async function applyInAppAction(jobId: string, countryState: CountryState) {
-  const outcome = await performInAppApply(jobId, countryState);
-  if ("refused" in outcome) backToTheJobPage(jobId);
-}
-
-export interface ScreeningAnswerInput {
-  questionId: string;
-  answerYesNo?: boolean;
-  answerNumber?: number;
-  answerText?: string;
-}
-
-/**
- * A candidate's file already uploaded via /api/jobs/assessment-response —
- * `originalFilename`/`byteSize` travel alongside the path because
- * submit_assessment_response (0179) inserts the
- * application_assessment_response_files row itself, in the same
- * transaction as the parent submission, and that row needs both columns;
- * the upload route's own response never carried them (the client already
- * has the picked File object, which is where these come from).
- */
-export interface AssessmentResponseFileInput {
-  path: string;
-  originalFilename: string;
-  byteSize: number;
-}
-
-/**
- * send-346 v2 — a candidate's response to a job posting's assessment,
- * submitted alongside screening answers in the same combined apply call.
- * `responseFiles`/`responseLink` are alternatives, not both — the
- * exclusivity check moved from a single-table CHECK constraint (0177) to
- * submit_assessment_response's own guard once send-365/0179 widened files
- * to a child table, same direction 0178 already took on the employer's
- * exercise side. Up to MAX_ASSESSMENT_FILES files per response (send-365 —
- * was exactly one before this).
- */
-export interface AssessmentResponseInput {
-  responseText?: string;
-  responseFiles?: AssessmentResponseFileInput[];
-  responseLink?: string;
-}
-
-function hasAssessmentResponse(input: AssessmentResponseInput | undefined): input is AssessmentResponseInput {
-  return !!input && !!(input.responseText || (input.responseFiles && input.responseFiles.length > 0) || input.responseLink);
+  // This button sends no answers. A job with required items refuses that, and its page is where the form is.
+  const outcome = await performInAppApply(jobId, countryState, { fromForm: false, answers: [] });
+  if (!("refused" in outcome)) return;
+  if (outcome.refused === "check") throw new Error(CHECK_FAILED_MESSAGE);
+  backToTheJobPage(jobId);
 }
 
 /**
@@ -356,9 +341,11 @@ function hasAssessmentResponse(input: AssessmentResponseInput | undefined): inpu
  * their assessment response via `submit_assessment_response` (0177) — two
  * independent SECURITY DEFINER calls, each atomic on its own.
  *
- * Neither ever blocks the application — see 0171's own header for the
- * block-vs-flag decision, which 0177's assessment table deliberately
- * mirrors (no grading exists to block on in the first place). If either
+ * A wrong ANSWER never blocks the application — see 0171's own header for
+ * the block-vs-flag decision, which 0177's assessment table deliberately
+ * mirrors (no grading exists to block on in the first place). A missing or
+ * malformed one does, before anything is written (application-form.ts), and
+ * is returned as a message so the form keeps what was typed. If either
  * write fails for a real reason (not "nothing to submit"), the application
  * the candidate cares about has ALREADY been recorded by the time this
  * runs; the error is surfaced but nothing here rolls the apply back, the
@@ -372,8 +359,10 @@ export async function applyWithScreeningAction(
   answers: ScreeningAnswerInput[],
   assessmentResponse?: AssessmentResponseInput,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const outcome = await performInAppApply(jobId, countryState);
-  if ("refused" in outcome) return { ok: false, error: CLOSED_MESSAGE };
+  const outcome = await performInAppApply(jobId, countryState, { fromForm: true, answers, response: assessmentResponse });
+  if ("refused" in outcome) {
+    return { ok: false, error: outcome.refused === "form" ? outcome.problem : outcome.refused === "closed" ? CLOSED_MESSAGE : CHECK_FAILED_MESSAGE };
+  }
   const { applicationId } = outcome;
   const { supabase } = await getAuthedUserId();
 
@@ -475,15 +464,16 @@ export async function applyWithScreeningAction(
 export async function markAppliedExternallyAction(jobId: string, countryState: CountryState) {
   const { supabase, userId } = await getAuthedUserId();
 
-  const [{ data: existing }, snapshot, { data: postingRow, error: postingError }] = await Promise.all([
+  const [{ data: existing }, snapshot, { data: postingRow, error: postingError }, form] = await Promise.all([
     supabase
       .from("applications")
-      .select("id")
+      .select("id, stage, applied_at")
       .eq("user_id", userId)
       .eq("job_posting_id", jobId)
       .maybeSingle(),
     loadJobSnapshot(supabase, jobId),
     supabase.from("job_postings").select("status, expires_at").eq("id", jobId).maybeSingle(),
+    readApplicationForm(supabase, jobId),
   ]);
 
   // Fail closed, as the in-app apply does.
@@ -492,6 +482,11 @@ export async function markAppliedExternallyAction(jobId: string, countryState: C
     throw new Error(CHECK_FAILED_MESSAGE);
   }
   if (takesNoApplications(postingRow)) backToTheJobPage(jobId);
+  // An employer's job applied for here is recorded by applying. With required items it cannot be marked instead.
+  if (!hasApplied(existing)) {
+    if (!form) throw new Error(CHECK_FAILED_MESSAGE);
+    if (hasRequiredItems(form)) backToTheJobPage(jobId);
+  }
 
   const payload = {
     user_id: userId,

@@ -86,9 +86,10 @@ describe("fail closed: when the read of the job's address fails, nothing is writ
     await expect(applyInAppAction("job-1", "none")).rejects.toThrow(TRY);
     expect(h.writes).toEqual([]);
   });
+  // It returns the line rather than throwing it: a thrown message is hidden from the reader in production and loses what they typed.
   it("applyWithScreeningAction does the same", async () => {
     h.postingError = { message: 'raw database text "zz_marker_6612"' };
-    await expect(applyWithScreeningAction("job-1", "none", [])).rejects.toThrow(TRY);
+    await expect(applyWithScreeningAction("job-1", "none", [])).resolves.toEqual({ ok: false, error: TRY });
     expect(h.writes).toEqual([]);
   });
   it("the database's own text never reaches the person", async () => {
