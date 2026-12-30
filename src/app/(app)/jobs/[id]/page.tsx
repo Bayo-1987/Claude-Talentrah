@@ -250,6 +250,36 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
   // linking to a category that would 404. Started here, beside the reads below, so that waiting for it never adds to theirs.
   const landingLinksRead = orDoWithout("category counts", relevantJobLandingLinks(cachedJobLandingLinks, job), []);
 
+  const isExternal = isLinkOutPosting(job);
+  // An employer's own posting that takes applications by email (PR-E2b): no company link by construction, so it is its own branch below, ahead of the link-out one, and never offers the in-app Apply, the screening form or the resume check.
+  const internalApplyEmail = isExternal ? null : postingApplyEmail(job);
+  // An employer's own posting that sends applications to their career site (PR-E4): read as a KIND and a HOST only (the address is selectable by no API role); the button goes to /jobs/{id}/go, which re-checks the link.
+  const internalApplyLink = isExternal ? null : postingApplyLinkHost(job);
+
+  // Skipped entirely when signed out rather than run and discarded: owner-scoped by RLS, so it would return nothing anyway.
+  const applicationRead = Promise.resolve(
+    user
+      ? supabase
+          .from("applications")
+          .select("id, stage")
+          .eq("user_id", user.id)
+          .eq("job_posting_id", id)
+          .maybeSingle()
+      : { data: null, error: null },
+  );
+  /*
+   * The screening questions, the assessment and its files are read only where the page can use them: a signed-in reader of an
+   * employer's own posting. An outside job carries none (their write policies require an internal posting) and a signed-out
+   * reader is shown none. Where the posting takes applications by email or on the company's site, they are still read for a
+   * reader who has an application, because "Submitted with" on an application made here earlier comes from them.
+   */
+  const readsApplicationForm: Promise<boolean> =
+    !user || isExternal
+      ? Promise.resolve(false)
+      : !internalApplyEmail && !internalApplyLink
+        ? Promise.resolve(true)
+        : applicationRead.then((r) => !!r.data);
+
   const [baseResumeResult, applicationResult, screeningQuestionsResult, assessmentResult] = await Promise.all([
     /*
      * Skipped entirely when signed out rather than run and discarded. Both are
@@ -265,30 +295,27 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
           .eq("is_base", true)
           .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
-    user
-      ? supabase
-          .from("applications")
-          .select("id, stage")
-          .eq("user_id", user.id)
-          .eq("job_posting_id", id)
-          .maybeSingle()
-      : Promise.resolve({ data: null, error: null }),
-    // send-327 — publicly readable (same RLS shape as job_postings itself,
-    // 0171), so this runs regardless of sign-in state. One job's worth of
-    // rows, at most 5 — cheap even for a crawler hit.
-    supabase
-      .from("job_posting_screening_questions")
-      .select("id, question_text, question_type, required")
-      .eq("job_posting_id", id)
-      .order("sort_order", { ascending: true }),
-    // send-346 v2 — publicly readable (same RLS shape as job_postings/
-    // screening questions), so this also runs regardless of sign-in state.
-    // At most one row.
-    supabase
-      .from("job_posting_assessments")
-      .select("id, title, instructions, exercise_link, required")
-      .eq("job_posting_id", id)
-      .maybeSingle(),
+    applicationRead,
+    // send-327 — publicly readable (same RLS shape as job_postings itself, 0171). One job's worth of rows, at most 5.
+    readsApplicationForm.then(async (read) =>
+      read
+        ? await supabase
+            .from("job_posting_screening_questions")
+            .select("id, question_text, question_type, required")
+            .eq("job_posting_id", id)
+            .order("sort_order", { ascending: true })
+        : { data: null, error: null },
+    ),
+    // send-346 v2 — publicly readable, the same shape. At most one row.
+    readsApplicationForm.then(async (read) =>
+      read
+        ? await supabase
+            .from("job_posting_assessments")
+            .select("id, title, instructions, exercise_link, required")
+            .eq("job_posting_id", id)
+            .maybeSingle()
+        : { data: null, error: null },
+    ),
   ]);
   const { data: baseResume, error: baseResumeError } = baseResumeResult;
   const { data: application } = applicationResult;
@@ -353,14 +380,9 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
     : null;
 
   // Apply mode and provenance are different questions (src/lib/jobs/link-out.ts): an imported posting is applied for on the employer's own site (link-out) but is not "sourced externally".
-  const isExternal = isLinkOutPosting(job);
   const provenance = provenanceLabel(job);
   // The address a link-out posting can be applied to by email, or null (none stored, or not one plain address). Shown only in the signed-in link-out branch below; the signed-out view is unchanged.
   const applyEmail = isExternal ? normaliseApplyEmail(job.apply_email) : null;
-  // An employer's own posting that takes applications by email (PR-E2b): no company link by construction, so it is its own branch below, ahead of the link-out one, and never offers the in-app Apply, the screening form or the resume check.
-  const internalApplyEmail = isExternal ? null : postingApplyEmail(job);
-  // An employer's own posting that sends applications to their career site (PR-E4): read as a KIND and a HOST only (the address is selectable by no API role); the button goes to /jobs/{id}/go, which re-checks the link.
-  const internalApplyLink = isExternal ? null : postingApplyLinkHost(job);
   // Mirrors the feed's own `hasBaseResume` shape exactly (jobs/(feed)/page.tsx)
   // so the two surfaces can never disagree about whether this signed-in user
   // has a resume to apply with. `null` only for a signed-out reader, who

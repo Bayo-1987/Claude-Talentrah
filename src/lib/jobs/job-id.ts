@@ -10,3 +10,11 @@ const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export function isJobId(value: string): boolean {
   return JOB_ID.test(value);
 }
+
+/**
+ * Is this an in-app path to one job's page? A job page is rendered on the server each time it is fetched, so a link to one in a
+ * list is never fetched ahead (`prefetch={false}`): 30 rows would be 30 renders before anyone clicked.
+ */
+export function isJobPagePath(path: string): boolean {
+  return path.startsWith("/jobs/") && isJobId(path.slice("/jobs/".length).split(/[/?#]/)[0]);
+}
