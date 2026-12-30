@@ -147,7 +147,7 @@ describe("the scan: every guard-site query selects apply_link_kind, and each sit
     ["src/lib/auto-apply/queue.ts", ["import_feed_id, apply_email, apply_link_kind", "applyLinkKind: j.apply_link_kind", "takesApplicationsOffPlatform("]],
     ["src/lib/auto-apply/listable-pending.ts", ["job_postings(title, company_name, location, status, expires_at, apply_email, apply_link_kind)"]],
     ["src/lib/auto-apply/queue-read.ts", ["apply_link_kind?: string | null", "takesApplicationsOffPlatform("]],
-    ["src/lib/auto-apply/actions.ts", ['.select("job_postings(apply_email, apply_link_kind, status, expires_at)")', "takesApplicationsOffPlatform("]],
+    ["src/lib/auto-apply/actions.ts", ['.select("job_posting_id, job_postings(apply_email, apply_link_kind, status, expires_at)")', "takesApplicationsOffPlatform("]],
     ["src/app/api/employer/job-assessment-exercise/route.ts", ["import_feed_id, apply_email, apply_link_kind", "takesApplicationsOffPlatform("]],
     ["src/lib/seo/job-posting-jsonld.ts", ["takesApplicationsOffPlatform("]],
     // The feed's applicant counts: both places that decide "does this card have a Talentrah applicant count" pass the WHOLE row, so the kind is seen.

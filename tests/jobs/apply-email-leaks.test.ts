@@ -60,6 +60,7 @@ describe("where the column is named (source scan)", () => {
     "src/app/employer/jobs/page.tsx", // PR-E2b: Jobs Posted selects the column to pass a flag to the row (the address does not reach the row)
     "src/app/api/employer/job-assessment-exercise/route.ts", // PR-E2b: reads the column to refuse an exercise upload for a job that takes applications by email
     "src/lib/applications/actions.ts", // PR-E2b: performInAppApply reads the column to refuse an in-app apply to such a job
+    "src/lib/applications/application-form.ts", // server-side only, to know whether the job's application form applies; never returned
     "src/lib/auto-apply/actions.ts", // PR-E2b: confirm re-reads the job (through the queue row's embed) so a row that predates the switch is not confirmed
     "src/lib/auto-apply/listable-pending.ts", // PR-E2b: the review list's job embed selects the column so such a row is not offered
     "src/lib/auto-apply/queue-read.ts", // PR-E2b: isListableQueueRow's row type carries the column

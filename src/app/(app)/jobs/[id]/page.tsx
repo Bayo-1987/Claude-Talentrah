@@ -398,7 +398,7 @@ export default async function JobDetailPage({ params, searchParams }: { params: 
 
   /*
    * The screening questions and the assessment decide WHICH apply control the in-app branch below shows. Not knowing them, the page
-   * would offer the plain Apply button, and the apply action takes an application with no answers: so it fails instead. Where no
+   * would offer the plain Apply button where the form belongs: so it fails instead. Where no
    * in-app apply is offered (signed out, closed, applied, applied for elsewhere, no resume yet) the page does not need them.
    */
   const offersInAppApply = !!user && canApply && !alreadyApplied && !isExternal && !internalApplyEmail && !internalApplyLink && !!hasBaseResume;

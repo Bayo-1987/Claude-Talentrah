@@ -1,6 +1,7 @@
 "use server";
 
 import { takesApplicationsByEmail, takesApplicationsOffPlatform } from "@/lib/jobs/posting-apply-email";
+import { FORM_REQUIRED_MESSAGE, hasApplied, hasRequiredItems, readApplicationForm } from "@/lib/applications/application-form";
 import { acceptsApplications } from "@/lib/jobs/posting-status-message";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
@@ -103,7 +104,7 @@ export async function confirmAutoApplyAction(queueId: string): Promise<AutoApply
   // PR-E2b: a queue row can predate the employer's switch to email (only an application blocks the switch, a queued match does not). Re-read the job here, before anything is claimed or charged.
   const { data: queued, error: queuedError } = await admin
     .from("auto_apply_queue")
-    .select("job_postings(apply_email, apply_link_kind, status, expires_at)")
+    .select("job_posting_id, job_postings(apply_email, apply_link_kind, status, expires_at)")
     .eq("id", queueId)
     .eq("user_id", userId)
     .maybeSingle();
@@ -123,6 +124,16 @@ export async function confirmAutoApplyAction(queueId: string): Promise<AutoApply
         ? "This job now takes applications by email, so it can't be confirmed here."
         : "This job now takes applications on the company's own site, so it can't be confirmed here.",
     };
+  }
+
+  // An employer's job with required items is applied for on its page, where they are answered. Refused before the claim, so nothing is charged and the row stays queued.
+  if (queued?.job_posting_id) {
+    const [form, applied] = await Promise.all([
+      readApplicationForm(admin, queued.job_posting_id),
+      admin.from("applications").select("stage, applied_at").eq("user_id", userId).eq("job_posting_id", queued.job_posting_id).maybeSingle(),
+    ]);
+    if (!form || applied.error) return { ok: false, error: "Couldn't confirm. Please try again." };
+    if (form.inApp && hasRequiredItems(form) && !hasApplied(applied.data)) return { ok: false, error: FORM_REQUIRED_MESSAGE };
   }
 
   /*
