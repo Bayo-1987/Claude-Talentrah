@@ -60,7 +60,8 @@ let applicationId: string;
 beforeEach(async () => {
   const gone = await admin.from("applications").delete().eq("user_id", seeker.id);
   if (gone.error) throw gone.error;
-  const made = await admin.from("applications").insert({ user_id: seeker.id, job_posting_id: jobId, stage: "applied", source: "internal_apply", applied_at: new Date().toISOString() }).select("id").single();
+  // A Saved card, as it is while its answers are stored: this job has a required question, so it is not marked applied without them (0293).
+  const made = await admin.from("applications").insert({ user_id: seeker.id, job_posting_id: jobId, stage: "saved", source: "internal_apply" }).select("id").single();
   if (made.error) throw made.error;
   applicationId = made.data.id;
 });
@@ -106,7 +107,10 @@ describe("a signed-in user cannot write applications.screening_passed", () => {
 
   it("and every other column is written as before", async () => {
     const at = new Date().toISOString();
-    const update = await seeker.client.from("applications").update({ stage: "interviewing", notes: "a note", applied_at: at, source: "manual", updated_at: at }).eq("id", applicationId);
+    // The stage and date are written on a card for a job without a form.
+    const other = await seeker.client.from("applications").insert(fresh()).select("id").single();
+    expect(other.error).toBeNull();
+    const update = await seeker.client.from("applications").update({ stage: "interviewing", notes: "a note", applied_at: at, source: "manual", updated_at: at }).eq("id", other.data!.id);
     expect(update.error).toBeNull();
     const upsert = await seeker.client.from("applications").upsert(fresh(), { onConflict: "user_id,job_posting_id" });
     expect(upsert.error).toBeNull();
