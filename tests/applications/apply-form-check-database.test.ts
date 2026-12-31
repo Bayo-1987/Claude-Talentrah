@@ -289,7 +289,13 @@ describe("the tracker's stage change", () => {
     expect(await rows(job.gated)).toMatchObject([{ stage: "interviewing" }]);
   });
 
-  it.each(["plain", "outside", "closed"] as const)("moves a saved %s job as before", async (which) => {
+  it("a saved closed job with required items never answered is not marked applied", async () => {
+    await toggleSaveAction(job.closed);
+    expect(await move(job.closed, "applied")).toMatchObject({ status: "error", message: expect.stringMatching(/closed/i) });
+    expect(await rows(job.closed)).toMatchObject([{ stage: "saved", applied_at: null }]);
+  });
+
+  it.each(["plain", "outside"] as const)("moves a saved %s job as before", async (which) => {
     await toggleSaveAction(job[which]);
     await move(job[which], "applied");
     const [row] = await rows(job[which]);

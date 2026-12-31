@@ -1,7 +1,7 @@
 "use server";
 
 import { takesApplicationsByEmail, takesApplicationsOffPlatform } from "@/lib/jobs/posting-apply-email";
-import { FORM_REQUIRED_MESSAGE, hasApplied, hasRequiredItems, readApplicationForm } from "@/lib/applications/application-form";
+import { FORM_INCOMPLETE_ERROR_CODE, FORM_REQUIRED_MESSAGE, hasApplied, hasRequiredItems, readApplicationForm } from "@/lib/applications/application-form";
 import { acceptsApplications } from "@/lib/jobs/posting-status-message";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
@@ -291,6 +291,8 @@ export async function confirmAutoApplyAction(queueId: string): Promise<AutoApply
       )
       .select("id")
       .single();
+    // The job gained a required item after the check above: the claim is released below, as for any submission that did not happen.
+    if (appError?.code === FORM_INCOMPLETE_ERROR_CODE) throw new UserFacingSubmitError(FORM_REQUIRED_MESSAGE);
     if (appError) throw new Error(appError.message);
 
     await admin
