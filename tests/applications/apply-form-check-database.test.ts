@@ -108,6 +108,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (uploaded.length > 0) await admin.storage.from("job-assessment-submissions").remove(uploaded);
   await deletePostingsCascade(admin, [job.outside]);
   await deleteOrgsCascade(admin, [orgId]);
   await deleteTestUsers([seeker.id, owner.id]);
@@ -140,6 +141,15 @@ const send = (jobId: string, s: { answers: unknown; response?: unknown }) => app
 const without = (id: string) => complete().answers.filter((a) => (a as { questionId: string }).questionId !== id);
 const swap = (id: string, answer: Record<string, unknown>) => [...without(id), { questionId: id, ...answer }];
 const file = (over: Record<string, unknown> = {}) => ({ path: `${seeker.id}/form-check/${randomUUID()}.pdf`, originalFilename: "cv.pdf", byteSize: 1000, ...over });
+
+const uploaded: string[] = [];
+async function uploadedFile() {
+  const made = file();
+  const { error } = await seeker.client.storage.from("job-assessment-submissions").upload(made.path, new Blob(["%PDF-1.4 invented"], { type: "application/pdf" }), { contentType: "application/pdf" });
+  if (error) throw error;
+  uploaded.push(made.path);
+  return made;
+}
 
 describe("a refusal writes nothing", () => {
   const cases: Array<[string, () => { answers: unknown; response?: unknown }]> = [
@@ -184,18 +194,20 @@ describe("a refusal writes nothing", () => {
 });
 
 describe("what passes the check, the database accepts", () => {
-  const good: Array<[string, () => { answers: unknown; response?: unknown }]> = [
+  type Submission = { answers: unknown; response?: unknown };
+  const good: Array<[string, () => Submission | Promise<Submission>]> = [
     ["a complete application", complete],
     ["exactly 2000 characters, counted as the database counts them", () => ({ ...complete(), answers: swap(q.text, { answerText: "\u{1F527}".repeat(2000) }) })],
     ["spaces around 2000 characters", () => ({ ...complete(), answers: swap(q.text, { answerText: `  ${"a".repeat(2000)}\n` }) })],
     ["a negative, fractional number and an upper-case question id", () => ({ ...complete(), answers: [...without(q.num), { questionId: q.num.toUpperCase(), answerNumber: -2.5 }] })],
     ["a blank optional answer", () => ({ ...complete(), answers: [...complete().answers, { questionId: q.extra, answerText: "  " }] })],
     ["a link only", () => ({ ...complete(), response: { responseLink: "https://example.test/work" } })],
-    ["five files only", () => ({ ...complete(), response: { responseFiles: Array.from({ length: 5 }, () => file()) } })],
+    // The files are uploaded: a response made only of files counts when they are stored (0293).
+    ["five files only", async () => ({ ...complete(), response: { responseFiles: await Promise.all(Array.from({ length: 5 }, () => uploadedFile())) } })],
   ];
 
   it.each(good)("%s", async (_, make) => {
-    expect(await send(job.gated, make())).toEqual({ ok: true });
+    expect(await send(job.gated, await make())).toEqual({ ok: true });
     const [row] = await rows(job.gated);
     expect(row.stage).toBe("applied");
     const answers = await admin.from("application_screening_answers").select("question_id").eq("application_id", row.id);
@@ -239,7 +251,9 @@ describe("jobs without required items, and people who have applied, are as befor
   });
 
   it("answers that are sent are checked even when the card has an applied date", async () => {
-    expect((await admin.from("applications").insert({ user_id: seeker.id, job_posting_id: job.gated, stage: "rejected", applied_at: new Date().toISOString() })).error).toBeNull();
+    // An application made through the form, then moved to Rejected, keeps its applied date.
+    expect(await send(job.gated, complete())).toEqual({ ok: true });
+    expect((await admin.from("applications").update({ stage: "rejected" }).eq("user_id", seeker.id).eq("job_posting_id", job.gated)).error).toBeNull();
     expect(await send(job.gated, { answers: without(q.yes), response: complete().response })).toMatchObject({ ok: false });
     expect(await rows(job.gated)).toMatchObject([{ stage: "rejected" }]);
   });

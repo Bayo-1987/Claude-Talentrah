@@ -115,9 +115,9 @@ async function makeApplication(seekerId: string, jobPostingId: string): Promise<
       user_id: seekerId,
       job_posting_id: jobPostingId,
       resume_id: resume.id,
-      stage: "applied",
+      // Saved, as a card is while its answers are stored: with required questions it is not marked applied without them (0293).
+      stage: "saved",
       source: "internal_apply",
-      applied_at: new Date().toISOString(),
     })
     .select("id")
     .single();
