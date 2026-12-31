@@ -17,14 +17,24 @@ import { notifyNewApplicant } from "@/lib/notifications/new-applicant/notify";
 import { takesApplicationsByEmail, takesApplicationsOffPlatform } from "@/lib/jobs/posting-apply-email";
 import { defaultInstantDeps } from "@/lib/employer/new-applicants/deps";
 import {
+  ANSWERS_NOT_SAVED_MESSAGE,
+  answersCover,
+  FORM_CHANGED_MESSAGE,
+  FORM_INCOMPLETE_ERROR_CODE,
+  FORM_REQUIRED_MESSAGE,
   hasApplied,
   formProblem,
   hasAssessmentResponse,
   hasRequiredItems,
   readApplicationForm,
+  readStoredForm,
+  RESPONSE_NOT_SAVED_MESSAGE,
+  responseCovers,
   type AssessmentResponseInput,
+  type JobForm,
   type ScreeningAnswerInput,
 } from "./application-form";
+import type { Database } from "@/lib/supabase/types";
 
 export type { AssessmentResponseFileInput, AssessmentResponseInput, ScreeningAnswerInput } from "./application-form";
 
@@ -113,11 +123,155 @@ function backToTheJobPage(jobId: string): never {
 /** Why nothing was written: the job takes no applications, or its form is not satisfied by what was sent, or it could not be checked. */
 type Refusal = { refused: "closed" } | { refused: "form"; problem: string } | { refused: "check" };
 
+type Client = Awaited<ReturnType<typeof createClient>>;
+type NewCard = Database["public"]["Tables"]["applications"]["Insert"];
+/** Everything on a card that its owner writes, so a card can be made again as it was. */
+const CARD_COLUMNS =
+  "id, user_id, job_posting_id, resume_id, cover_letter_id, stage, source, applied_at, notes, created_at, updated_at, manual_job_snapshot, resume_snapshot, cover_letter_snapshot";
+
+const answerRows = (answers: ScreeningAnswerInput[]) =>
+  answers.map((a) => ({
+    question_id: a.questionId,
+    answer_yes_no: a.answerYesNo ?? null,
+    answer_number: a.answerNumber ?? null,
+    answer_text: a.answerText ?? null,
+  }));
+
+/*
+ * Keys must match what 0179's submit_assessment_response reads off each jsonb array element (`path`, `originalFilename`,
+ * `byteSize`), rebuilt as plain object literals so TypeScript accepts this as Json.
+ */
+const responseArgs = (applicationId: string, response: AssessmentResponseInput) => ({
+  p_application_id: applicationId,
+  p_response_text: response.responseText ?? null,
+  p_response_files: (response.responseFiles ?? []).map((f) => ({ path: f.path, originalFilename: f.originalFilename, byteSize: f.byteSize })),
+  p_response_link: response.responseLink ?? null,
+});
+
+/**
+ * Stores what was sent against the person's card, creating the card as Saved if there is none, and checks that the job's
+ * required items are then stored. Parts already stored are kept as they are, so trying again finishes a half-done application.
+ * A Saved card whose stored parts no longer cover what the job requires is made again, with its notes and dates, so that the
+ * whole form can be stored afresh. The card is NOT marked applied here.
+ */
+async function storeFormOnSavedCard(
+  supabase: Client,
+  jobId: string,
+  form: JobForm,
+  cardId: string | null,
+  newCard: NewCard,
+  answers: ScreeningAnswerInput[],
+  response: AssessmentResponseInput | undefined,
+): Promise<{ applicationId: string } | Refusal> {
+  let applicationId = cardId;
+  if (!applicationId) {
+    const { data, error } = await supabase.from("applications").insert(newCard).select("id").single();
+    if (error && error.code !== "23505") throw new Error(`Couldn't record your application: ${error.message}`);
+    // 23505: another request made the card a moment ago.
+    const made =
+      data ??
+      (await supabase.from("applications").select("id").eq("user_id", newCard.user_id).eq("job_posting_id", jobId).maybeSingle()).data;
+    if (!made) return { refused: "check" };
+    applicationId = made.id;
+  }
+
+  let stored = await readStoredForm(supabase, applicationId);
+  if (!stored) return { refused: "check" };
+
+  if ((stored.answers.length > 0 && !answersCover(form, stored)) || (stored.response && !responseCovers(form, stored))) {
+    const { data: card, error: readError } = await supabase.from("applications").select(CARD_COLUMNS).eq("id", applicationId).single();
+    if (readError) return { refused: "check" };
+    const { error: deleteError } = await supabase.from("applications").delete().eq("id", applicationId).is("applied_at", null);
+    if (deleteError) return { refused: "check" };
+    const { error: insertError } = await supabase.from("applications").insert(card);
+    if (insertError) throw new Error(`Couldn't record your application: ${insertError.message}`);
+    stored = { answers: [], response: null };
+  }
+
+  if (stored.answers.length === 0 && answers.length > 0) {
+    const { error } = await supabase.rpc("submit_screening_answers", { p_application_id: applicationId, p_answers: answerRows(answers) });
+    // An error can mean another request stored them first, so what is stored decides.
+    if (error && !((await readStoredForm(supabase, applicationId))?.answers.length ?? 0)) {
+      console.error(`[apply] could not store the answers for application ${applicationId}: ${error.message}`);
+      return { refused: "form", problem: ANSWERS_NOT_SAVED_MESSAGE };
+    }
+  }
+
+  if (!stored.response && hasAssessmentResponse(response)) {
+    const { error } = await supabase.rpc("submit_assessment_response", responseArgs(applicationId, response));
+    if (error && !(await readStoredForm(supabase, applicationId))?.response) {
+      console.error(`[apply] could not store the assessment response for application ${applicationId}: ${error.message}`);
+      return { refused: "form", problem: RESPONSE_NOT_SAVED_MESSAGE };
+    }
+  }
+
+  // The job's form is read again: a question can be added while the person is applying.
+  const [now, kept] = await Promise.all([readApplicationForm(supabase, jobId), readStoredForm(supabase, applicationId)]);
+  if (!now || !kept) return { refused: "check" };
+  if (!answersCover(now, kept) || !responseCovers(now, kept)) return { refused: "form", problem: FORM_CHANGED_MESSAGE };
+  return { applicationId };
+}
+
+/** The last step for a form job: the card, with its items stored, is marked applied. */
+async function markCardApplied(
+  supabase: Client,
+  applicationId: string,
+  payload: Database["public"]["Tables"]["applications"]["Update"],
+): Promise<{ applicationId: string } | Refusal> {
+  const { data: marked, error } = await supabase.from("applications").update(payload).eq("id", applicationId).select("id");
+  if (error?.code === FORM_INCOMPLETE_ERROR_CODE) return { refused: "form", problem: FORM_CHANGED_MESSAGE };
+  if (error) throw new Error(`Couldn't record your application: ${error.message}`);
+  return marked?.length ? { applicationId } : { refused: "check" };
+}
+
+/** Kicks off Farah's review of any farah-mode written answer, after the response, from what was stored. */
+async function queueFarahReviews(supabase: Client, jobId: string, applicationId: string) {
+  /*
+   * send-345 Part B — deferred via `after()` for the SAME reason the ad-funnel instrumentation is: an LLM round trip must
+   * never add latency to the candidate's apply response, and a failure here must never surface to the candidate or
+   * block/delay the application, which has already been recorded by this point.
+   *
+   * Reads the just-persisted, TRIMMED answer_text back from the database rather than the raw candidate-submitted array — an
+   * all-whitespace submission is stored as null (0175's own trim rule) and correctly has nothing here to review; a genuinely
+   * answered farah-mode question gets exactly the text the employer will actually see.
+   */
+  const { data: farahQuestions } = await supabase
+    .from("job_posting_screening_questions")
+    .select("id, question_text")
+    .eq("job_posting_id", jobId)
+    .eq("screening_mode", "farah");
+
+  if (!farahQuestions || farahQuestions.length === 0) return;
+  const { data: persistedAnswers } = await supabase
+    .from("application_screening_answers")
+    .select("question_id, answer_text")
+    .eq("application_id", applicationId)
+    .in(
+      "question_id",
+      farahQuestions.map((q) => q.id),
+    )
+    .not("answer_text", "is", null);
+
+  for (const row of persistedAnswers ?? []) {
+    const question = farahQuestions.find((q) => q.id === row.question_id);
+    const answerText = row.answer_text;
+    if (!question || !answerText) continue;
+    after(() =>
+      runFarahScreeningReview({
+        applicationId,
+        questionId: row.question_id,
+        questionText: question.question_text,
+        answerText,
+      }),
+    );
+  }
+}
+
 async function performInAppApply(
   jobId: string,
   countryState: CountryState,
   submitted: { fromForm: boolean; answers: unknown; response?: unknown },
-): Promise<{ applicationId: string } | Refusal> {
+): Promise<{ applicationId: string; formStored: boolean } | Refusal> {
   const { supabase, userId } = await getAuthedUserId();
 
   /*
@@ -218,9 +372,37 @@ async function performInAppApply(
   // alternative is an Apply click that reports success over a row that was
   // never written, which is exactly indistinguishable from a real apply
   // until someone goes looking at the tracker and finds nothing there.
+  /*
+   * A job with required items, for a card with no applied date: the card is written as Saved, what was sent is stored against
+   * it, and only then is it marked applied. Every other application is written as before.
+   */
+  const storeFirst = submitted.fromForm && form?.inApp && hasRequiredItems(form) && !existing?.applied_at ? form : null;
+  // Said if the database finds a required item missing at the write: the job changed after its form was read.
+  const incomplete: Refusal = { refused: "form", problem: submitted.fromForm ? FORM_CHANGED_MESSAGE : FORM_REQUIRED_MESSAGE };
+
   let applicationId: string;
-  if (existing) {
+  if (storeFirst) {
+    const card = await storeFormOnSavedCard(
+      supabase,
+      jobId,
+      storeFirst,
+      existing?.id ?? null,
+      { user_id: userId, job_posting_id: jobId, stage: "saved", source: "internal_apply", manual_job_snapshot: snapshot },
+      submitted.answers as ScreeningAnswerInput[],
+      submitted.response as AssessmentResponseInput | undefined,
+    );
+    const outcome = "refused" in card ? card : await markCardApplied(supabase, card.applicationId, payload);
+    if ("refused" in outcome) {
+      // The card may now exist as Saved, and the job's questions may have changed.
+      revalidatePath("/jobs");
+      revalidatePath("/jobs/[id]", "page");
+      revalidatePath("/tracker");
+      return outcome;
+    }
+    applicationId = outcome.applicationId;
+  } else if (existing) {
     const { error } = await supabase.from("applications").update(payload).eq("id", existing.id);
+    if (error?.code === FORM_INCOMPLETE_ERROR_CODE) return incomplete;
     if (error) throw new Error(`Couldn't record your application: ${error.message}`);
     applicationId = existing.id;
   } else {
@@ -229,6 +411,7 @@ async function performInAppApply(
       .insert(payload)
       .select("id")
       .single();
+    if (error?.code === FORM_INCOMPLETE_ERROR_CODE) return incomplete;
     if (error) throw new Error(`Couldn't record your application: ${error.message}`);
     applicationId = inserted.id;
   }
@@ -309,7 +492,7 @@ async function performInAppApply(
   revalidatePath("/jobs/[id]", "page");
   revalidatePath("/tracker");
 
-  return { applicationId };
+  return { applicationId, formStored: storeFirst !== null };
 }
 
 /**
@@ -332,26 +515,25 @@ export async function applyInAppAction(jobId: string, countryState: CountryState
 /**
  * send-327 — the apply flow for a job that has screening questions and/or
  * an assessment (send-346 v2 widened this beyond just screening — the name
- * stayed to avoid a second near-identical function, since both additions
- * share the exact same "apply first, attach more data second, report a
- * partial failure honestly" shape). Does the SAME write `applyInAppAction`
- * does (via the shared `performInAppApply` core, so nothing about the
- * application itself is a second implementation), then records the
- * candidate's screening answers via `submit_screening_answers` (0171) and/or
- * their assessment response via `submit_assessment_response` (0177) — two
- * independent SECURITY DEFINER calls, each atomic on its own.
+ * stayed to avoid a second near-identical function). Does the SAME write
+ * `applyInAppAction` does (via the shared `performInAppApply` core, so
+ * nothing about the application itself is a second implementation), and
+ * records the candidate's screening answers via `submit_screening_answers`
+ * (0171) and/or their assessment response via `submit_assessment_response`
+ * (0177) — two independent SECURITY DEFINER calls, each atomic on its own.
  *
  * A wrong ANSWER never blocks the application — see 0171's own header for
  * the block-vs-flag decision, which 0177's assessment table deliberately
  * mirrors (no grading exists to block on in the first place). A missing or
  * malformed one does, before anything is written (application-form.ts), and
- * is returned as a message so the form keeps what was typed. If either
- * write fails for a real reason (not "nothing to submit"), the application
- * the candidate cares about has ALREADY been recorded by the time this
- * runs; the error is surfaced but nothing here rolls the apply back, the
- * same "a partial success is reported honestly, not hidden behind an
- * all-or-nothing illusion this isn't actually a transaction" stance
- * postJobAction's own screening-question write takes.
+ * is returned as a message so the form keeps what was typed.
+ *
+ * For a job with required items the order is: the card as Saved, then the
+ * answers and the response, then the card marked applied. If a step fails, the
+ * card stays Saved, what was stored stays stored, and trying again finishes it.
+ * For a job with no required item, and for a card that already has an applied
+ * date, the older order stands: the application is written first and a failure
+ * to store is reported without rolling it back.
  */
 export async function applyWithScreeningAction(
   jobId: string,
@@ -363,88 +545,26 @@ export async function applyWithScreeningAction(
   if ("refused" in outcome) {
     return { ok: false, error: outcome.refused === "form" ? outcome.problem : outcome.refused === "closed" ? CLOSED_MESSAGE : CHECK_FAILED_MESSAGE };
   }
-  const { applicationId } = outcome;
+  const { applicationId, formStored } = outcome;
   const { supabase } = await getAuthedUserId();
 
+  if (formStored) {
+    if (answers.length > 0) await queueFarahReviews(supabase, jobId, applicationId);
+    return { ok: true };
+  }
+
   if (answers.length > 0) {
-    const { error } = await supabase.rpc("submit_screening_answers", {
-      p_application_id: applicationId,
-      p_answers: answers.map((a) => ({
-        question_id: a.questionId,
-        answer_yes_no: a.answerYesNo ?? null,
-        answer_number: a.answerNumber ?? null,
-        answer_text: a.answerText ?? null,
-      })),
-    });
+    const { error } = await supabase.rpc("submit_screening_answers", { p_application_id: applicationId, p_answers: answerRows(answers) });
 
     if (error) {
       return { ok: false, error: `Your application was recorded, but we couldn't save your answers: ${error.message}` };
     }
 
-    /*
-     * send-345 Part B — kick off Farah's review of any farah-mode free_text
-     * question, deferred via `after()` for the SAME reason the ad-funnel
-     * instrumentation above is: an LLM round trip must never add latency to
-     * the candidate's apply response, and a failure here must never surface
-     * to the candidate or block/delay the application, which has already been
-     * recorded by this point.
-     *
-     * Reads the just-persisted, TRIMMED answer_text back from the database
-     * rather than the raw candidate-submitted `answers` array — an
-     * all-whitespace submission is stored as null (0175's own trim rule) and
-     * correctly has nothing here to review; a genuinely answered farah-mode
-     * question gets exactly the text the employer will actually see.
-     */
-    const { data: farahQuestions } = await supabase
-      .from("job_posting_screening_questions")
-      .select("id, question_text")
-      .eq("job_posting_id", jobId)
-      .eq("screening_mode", "farah");
-
-    if (farahQuestions && farahQuestions.length > 0) {
-      const { data: persistedAnswers } = await supabase
-        .from("application_screening_answers")
-        .select("question_id, answer_text")
-        .eq("application_id", applicationId)
-        .in(
-          "question_id",
-          farahQuestions.map((q) => q.id),
-        )
-        .not("answer_text", "is", null);
-
-      for (const row of persistedAnswers ?? []) {
-        const question = farahQuestions.find((q) => q.id === row.question_id);
-        const answerText = row.answer_text;
-        if (!question || !answerText) continue;
-        after(() =>
-          runFarahScreeningReview({
-            applicationId,
-            questionId: row.question_id,
-            questionText: question.question_text,
-            answerText,
-          }),
-        );
-      }
-    }
+    await queueFarahReviews(supabase, jobId, applicationId);
   }
 
   if (hasAssessmentResponse(assessmentResponse)) {
-    const { error } = await supabase.rpc("submit_assessment_response", {
-      p_application_id: applicationId,
-      p_response_text: assessmentResponse.responseText ?? null,
-      // Keys must match what 0179's submit_assessment_response reads off
-      // each jsonb array element (`path`, `originalFilename`, `byteSize`)
-      // — rebuilt as plain object literals (not the named
-      // AssessmentResponseFileInput type directly) so TypeScript accepts
-      // this as Json, the same way submit_screening_answers' own p_answers
-      // does just above.
-      p_response_files: (assessmentResponse.responseFiles ?? []).map((f) => ({
-        path: f.path,
-        originalFilename: f.originalFilename,
-        byteSize: f.byteSize,
-      })),
-      p_response_link: assessmentResponse.responseLink ?? null,
-    });
+    const { error } = await supabase.rpc("submit_assessment_response", responseArgs(applicationId, assessmentResponse));
 
     if (error) {
       return {
@@ -499,13 +619,11 @@ export async function markAppliedExternallyAction(jobId: string, countryState: C
 
   // See applyInAppAction's own comment above on why this is checked rather
   // than left to a silent no-op.
-  if (existing) {
-    const { error } = await supabase.from("applications").update(payload).eq("id", existing.id);
-    if (error) throw new Error(`Couldn't record this as applied: ${error.message}`);
-  } else {
-    const { error } = await supabase.from("applications").insert(payload);
-    if (error) throw new Error(`Couldn't record this as applied: ${error.message}`);
-  }
+  const { error: writeError } = existing
+    ? await supabase.from("applications").update(payload).eq("id", existing.id)
+    : await supabase.from("applications").insert(payload);
+  if (writeError?.code === FORM_INCOMPLETE_ERROR_CODE) backToTheJobPage(jobId);
+  if (writeError) throw new Error(`Couldn't record this as applied: ${writeError.message}`);
 
   // Same event as applyInAppAction, channel: "external" — see that
   // function's own comment.

@@ -8,7 +8,18 @@ import type { Enums } from "@/lib/supabase/types";
 import { isTrackerStage } from "@/lib/tracker/stages";
 import { submittedValues } from "@/lib/forms/keep-input";
 import type { TrackerActionState } from "./tracker-state";
-import { APPLIED_STAGES, FORM_REQUIRED_MESSAGE, hasRequiredItems, readApplicationForm } from "./application-form";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import {
+  answersCover,
+  APPLIED_STAGES,
+  CLOSED_UNANSWERED_MESSAGE,
+  FORM_INCOMPLETE_ERROR_CODE,
+  FORM_REQUIRED_MESSAGE,
+  hasRequiredItems,
+  readApplicationForm,
+  readStoredForm,
+  responseCovers,
+} from "./application-form";
 
 const CHECK_FAILED = "Couldn't check this job. Please try again.";
 
@@ -124,17 +135,27 @@ export async function updateStageAction(applicationId: string, _prev: TrackerAct
 
   /*
    * An application on an employer's job with required items is made on the job page. For a card never applied for, the stages
-   * that mean "applied" are refused here, and Rejected and Archived move it without making it one.
+   * that mean "applied" are refused here, and Rejected and Archived move it without making it one. Once the job has closed, a
+   * card whose required items are already stored can still be marked; one without them cannot.
    */
   let appliedAt = existing?.applied_at ?? (stage === "saved" ? null : new Date().toISOString());
   if (existingError && existingError.code !== "PGRST116") return couldNotCheck(applicationId, existingError.message);
   if (existing && !existing.applied_at && existing.job_posting_id && stage !== "saved") {
-    const form = await readApplicationForm(supabase, existing.job_posting_id);
+    let form = await readApplicationForm(supabase, existing.job_posting_id);
+    // A removed posting is hidden from seekers; its required items are read on the server so the same rule holds for it.
+    if (form?.hidden) form = await readApplicationForm(createServiceRoleClient(), existing.job_posting_id);
     if (!form) return { status: "error", message: CHECK_FAILED };
-    // A closed or removed job is the person's own record of what happened, as before.
-    if (form.accepting && hasRequiredItems(form)) {
-      if (APPLIED_STAGES.has(stage)) return { status: "error", message: FORM_REQUIRED_MESSAGE };
-      appliedAt = null;
+    if (hasRequiredItems(form)) {
+      let answered = false;
+      if (!form.accepting) {
+        const stored = await readStoredForm(supabase, applicationId);
+        if (!stored) return { status: "error", message: CHECK_FAILED };
+        answered = answersCover(form, stored) && responseCovers(form, stored);
+      }
+      if (!answered) {
+        if (APPLIED_STAGES.has(stage)) return { status: "error", message: form.accepting ? FORM_REQUIRED_MESSAGE : CLOSED_UNANSWERED_MESSAGE };
+        appliedAt = null;
+      }
     }
   }
 
@@ -148,6 +169,7 @@ export async function updateStageAction(applicationId: string, _prev: TrackerAct
   const { data: updated, error } = await query.select("id");
 
   if (error) {
+    if (error.code === FORM_INCOMPLETE_ERROR_CODE) return { status: "error", message: FORM_REQUIRED_MESSAGE };
     // The stage-transition trigger (0037) raises check_violation when a hired
     // application is moved anywhere but archived. Surface it as itself rather
     // than as a generic failure.

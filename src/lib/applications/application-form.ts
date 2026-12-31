@@ -55,6 +55,12 @@ export const hasApplied = (row: { stage: string; applied_at: string | null } | n
   !!row && (row.applied_at !== null || APPLIED_STAGES.has(row.stage));
 
 export const FORM_REQUIRED_MESSAGE = "This job has questions to answer. Apply from the job page.";
+export const CLOSED_UNANSWERED_MESSAGE = "This job has closed and its questions were not answered, so it can't be marked as applied.";
+export const FORM_CHANGED_MESSAGE = "This job's questions changed while you were applying. Answer the new ones and submit again.";
+export const ANSWERS_NOT_SAVED_MESSAGE = "We couldn't save your answers, so your application hasn't been sent. Please try again.";
+export const RESPONSE_NOT_SAVED_MESSAGE = "We couldn't save your assessment response, so your application hasn't been sent. Please try again.";
+/** The database's own code for "a required item of this job's form is not stored", raised when a record would become applied. */
+export const FORM_INCOMPLETE_ERROR_CODE = "AF001";
 const UNANSWERED = "Please answer every required question before you apply.";
 const NO_RESPONSE = "This job's assessment needs a response before you apply.";
 const TOO_LONG = "One of your answers is over 2000 characters. Shorten it and submit again.";
@@ -66,6 +72,8 @@ export interface JobForm extends ApplicationForm {
   inApp: boolean;
   /** It is open and not past its closing date. */
   accepting: boolean;
+  /** The reader cannot see the posting, so nothing is known about its form. */
+  hidden?: boolean;
 }
 
 const NO_FORM: JobForm = { inApp: false, accepting: false, questions: [], assessment: null };
@@ -85,13 +93,60 @@ export async function readApplicationForm(client: SupabaseClient<Database>, jobI
     return null;
   };
   if (posting.error) return failed(posting.error.message);
-  if (!posting.data || isLinkOutPosting(posting.data) || takesApplicationsOffPlatform(posting.data)) return NO_FORM;
+  if (!posting.data) return { ...NO_FORM, hidden: true };
+  if (isLinkOutPosting(posting.data) || takesApplicationsOffPlatform(posting.data)) return NO_FORM;
   const error = questions.error ?? assessment.error;
   if (error) return failed(error.message);
   return { inApp: true, accepting: acceptsApplications(posting.data), questions: questions.data ?? [], assessment: assessment.data ?? null };
 }
 
 export const hasRequiredItems = (form: ApplicationForm): boolean => form.questions.some((q) => q.required) || !!form.assessment?.required;
+
+/** What an application already has stored for its job's form. */
+export interface StoredForm {
+  answers: Array<{ question_id: string; answer_yes_no: boolean | null; answer_number: number | null; answer_text: string | null }>;
+  response: { response_text: string | null; response_link: string | null; files: number } | null;
+}
+
+/** null when it could not be read, and the caller then writes nothing further. */
+export async function readStoredForm(client: SupabaseClient<Database>, applicationId: string): Promise<StoredForm | null> {
+  const failed = (message: string) => {
+    console.error(`[application-form] could not read what is stored for application ${applicationId}: ${message}`);
+    return null;
+  };
+  const [answers, submission] = await Promise.all([
+    client.from("application_screening_answers").select("question_id, answer_yes_no, answer_number, answer_text").eq("application_id", applicationId),
+    client.from("application_assessment_submissions").select("id, response_text, response_link").eq("application_id", applicationId).maybeSingle(),
+  ]);
+  const error = answers.error ?? submission.error;
+  if (error) return failed(error.message);
+  if (!submission.data) return { answers: answers.data ?? [], response: null };
+  const files = await client.from("application_assessment_response_files").select("id").eq("application_assessment_submission_id", submission.data.id);
+  if (files.error) return failed(files.error.message);
+  const { response_text, response_link } = submission.data;
+  return { answers: answers.data ?? [], response: { response_text, response_link, files: files.data?.length ?? 0 } };
+}
+
+/** Every required question has a stored value of its own kind. */
+export function answersCover(form: ApplicationForm, stored: StoredForm): boolean {
+  const byQuestion = new Map(stored.answers.map((a) => [a.question_id, a]));
+  return form.questions
+    .filter((q) => q.required)
+    .every((q) => {
+      const a = byQuestion.get(q.id);
+      if (!a) return false;
+      if (q.question_type === "yes_no") return a.answer_yes_no !== null;
+      if (q.question_type === "min_number") return a.answer_number !== null;
+      return !!a.answer_text?.trim();
+    });
+}
+
+/** A required assessment has a stored response with text, a link or a file. */
+export function responseCovers(form: ApplicationForm, stored: StoredForm): boolean {
+  if (!form.assessment?.required) return true;
+  const r = stored.response;
+  return !!r && !!(r.response_text?.trim() || r.response_link?.trim() || r.files > 0);
+}
 
 /** A string the database can store as it is: no NUL and no unpaired surrogate. */
 const storable = (value: unknown): value is string => typeof value === "string" && !value.includes("\u0000") && !/\p{Surrogate}/u.test(value);
