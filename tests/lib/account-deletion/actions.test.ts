@@ -512,6 +512,17 @@ describe("confirmAccountDeletionAction", () => {
     expect(s.status).toBe("done");
   });
 
+  it("says the 'scheduled' email went only when the provider accepted it", async () => {
+    h.lifecycle.mockResolvedValue({ data: { id: "m" }, error: null });
+    expect((await confirm()).emailSent).toBe(true);
+    h.lifecycle.mockResolvedValue({ data: null, error: { name: "validation_error", message: "refused" } });
+    const refused = await confirm();
+    expect(refused.status).toBe("done");
+    expect(refused.emailSent).toBe(false);
+    h.lifecycle.mockRejectedValue(new Error("mail down"));
+    expect((await confirm()).emailSent).toBe(false);
+  });
+
   it("a database error at the confirm leaves the person signed in and says so", async () => {
     serviceAnswers({ account_deletion_confirm: new Error("boom") });
     const s = await confirm();

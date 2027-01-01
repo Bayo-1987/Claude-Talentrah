@@ -217,6 +217,7 @@ export async function confirmAccountDeletionAction(
   const creditsForfeited = result.credits_forfeited ?? 0;
 
   // 5. The proof that it worked. A failure here changes nothing about the deletion.
+  let emailSent = false;
   const to = profile?.email?.trim();
   if (to) {
     try {
@@ -229,12 +230,13 @@ export async function confirmAccountDeletionAction(
       });
       const res = await sendDeletionLifecycleEmail("deletion_scheduled", { from: FROM, to, subject: m.subject, text: m.text, html: m.html });
       if (res.error) console.error("[account-deletion] 'scheduled' email failed:", res.error.message);
+      else emailSent = true;
     } catch (err) {
       console.error("[account-deletion] 'scheduled' email failed:", err instanceof Error ? err.message : String(err));
     }
   }
 
-  return { status: "done", error: null, hardDeleteAfter: result.hard_delete_after, creditsForfeited, closedPostings, adWalletBalanceNgn };
+  return { status: "done", error: null, hardDeleteAfter: result.hard_delete_after, creditsForfeited, closedPostings, adWalletBalanceNgn, emailSent };
 }
 
 /** One honest message per reason the database can refuse a confirm for, whichever step it came from. */

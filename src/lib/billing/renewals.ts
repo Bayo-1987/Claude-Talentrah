@@ -4,6 +4,7 @@ import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { chargeAuthorization, verifyTransaction, isDecline } from "@/lib/paystack/client";
 import { isTerminalPaystackFailure, isUnrecognisedPaystackStatus } from "@/lib/paystack/status";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { visibleName } from "@/lib/profile/name";
 import { absoluteUrl } from "@/lib/seo/site";
 import { emailButton, emailParagraph, escEmail, renderBrandedEmail } from "@/lib/email/layout";
@@ -143,7 +144,14 @@ async function sendReminders(summary: RenewalJobSummary) {
 
   for (const row of dueSoon ?? []) {
     try {
-      await sendReminderEmail(row);
+      const refusal = await sendReminderEmail(row);
+      if (refusal) {
+        // Not stamped, so a later run tries again. A quota stops only the reminders: the charges still run.
+        logRefusal("pass-renewal", refusal);
+        summary.errors.push({ userPassId: row.id, message: `reminder email refused: ${refusal.name}` });
+        if (refusal.quota) break;
+        continue;
+      }
       await supabase
         .from("user_passes")
         .update({ renewal_reminder_sent_at: new Date().toISOString() })
@@ -177,7 +185,7 @@ async function sendReminderEmail(row: {
   passes: { name: string; price_ngn: number } | null;
 }) {
   const resend = getResendClient();
-  if (!resend || !row.profiles?.email) return;
+  if (!resend || !row.profiles?.email) return null;
 
   const greeting = visibleName(row.profiles.first_name) ? `Hi ${visibleName(row.profiles.first_name)},` : "Hi,";
   const passName = row.passes?.name ?? "Talentrah Pass";
@@ -185,7 +193,7 @@ async function sendReminderEmail(row: {
   const billingUrl = absoluteUrl("/billing");
   const body = `Your ${passName} will auto-renew on ${row.next_renewal_date} for ${priceText}, charged to the card on file. You can cancel auto-renewal anytime from your Billing page — this won't affect your current access either way.`;
 
-  await resend.emails.send({
+  const result = await resend.emails.send({
     from: "Talentrah <billing@talentrah.com>",
     to: row.profiles.email,
     subject: `Your ${row.passes?.name ?? "Pass"} renews soon`,
@@ -199,6 +207,7 @@ async function sendReminderEmail(row: {
       ].join("\n"),
     }),
   });
+  return sendRefusal(result);
 }
 
 type Db = ReturnType<typeof createServiceRoleClient>;

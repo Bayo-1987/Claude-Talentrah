@@ -26,6 +26,9 @@ import { sendReferralRewardNotification } from "./send";
  * preserve here the way the digest's digest_last_sent_at has — a second
  * attempt at an already-claimed row would only risk a duplicate in-app
  * notification, never recover a real failure.
+ *
+ * A refused email therefore counts as failed and its event stays stamped. A quota refusal stops the run: the events not yet claimed
+ * stay unstamped and go out later.
  */
 
 export interface ReferralRewardNotificationRunSummary {
@@ -59,7 +62,7 @@ export async function runReferralRewardNotifications(): Promise<ReferralRewardNo
 
   for (const row of pending ?? []) {
     try {
-      await processEvent(supabase, row.id, summary);
+      if (await processEvent(supabase, row.id, summary)) break;
     } catch (err) {
       summary.ok = false;
       summary.failed++;
@@ -73,7 +76,8 @@ export async function runReferralRewardNotifications(): Promise<ReferralRewardNo
 
 type ServiceClient = ReturnType<typeof createServiceRoleClient>;
 
-async function processEvent(supabase: ServiceClient, eventId: string, summary: ReferralRewardNotificationRunSummary) {
+/** True when the email quota is reached and the run should stop. */
+async function processEvent(supabase: ServiceClient, eventId: string, summary: ReferralRewardNotificationRunSummary): Promise<boolean> {
   const { data: claimed } = await supabase
     .from("referral_reward_events")
     .update({ notified_at: new Date().toISOString() })
@@ -82,18 +86,20 @@ async function processEvent(supabase: ServiceClient, eventId: string, summary: R
     .select("id, referrer_id, referred_user_id, credits_granted, reason")
     .maybeSingle();
 
-  if (!claimed) return; // another concurrent run already claimed this event
+  if (!claimed) return false; // another concurrent run already claimed this event
 
   // The referrer's account was deleted (0209 keeps the event, detached): there is nobody to tell. The event is already stamped notified.
-  if (claimed.referrer_id === null) return;
+  if (claimed.referrer_id === null) return false;
 
   const reason = claimed.reason === "referral_activation_bonus" ? "activation" : "signup";
 
-  await sendReferralRewardNotification({
+  const failure = await sendReferralRewardNotification({
     referrerId: claimed.referrer_id,
     referredUserId: claimed.referred_user_id,
     creditsGranted: claimed.credits_granted,
     reason,
   });
-  summary.sent++;
+  if (failure) summary.failed++;
+  else summary.sent++;
+  return failure === "quota_reached";
 }

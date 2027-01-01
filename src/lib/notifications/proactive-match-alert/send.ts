@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { unsubscribeHeaders } from "@/lib/email/unsubscribe";
 import { isFeatureEnabled } from "@/lib/flags/read";
 import { computeMatchScore } from "@/lib/matching/score";
@@ -166,7 +167,7 @@ export async function sendProactiveMatchAlerts(
         job: best,
         unsubscribeToken: candidate.unsubscribeToken,
       });
-      await resend.emails.send({
+      const emailResult = await resend.emails.send({
         from: "Farah at Talentrah <farah@talentrah.com>",
         to: candidate.email,
         subject: email.subject,
@@ -178,6 +179,15 @@ export async function sendProactiveMatchAlerts(
       // The push channel (U5). Only `best` gets here: the one Excellent, sufficiently screenable match the selection returned. Gated and generic (no score, no digit), and a push that cannot go never
       // turns a sent alert into a failed one.
       await pushIfAllowed(realPushGateDeps(supabase), { userId: candidate.userId, kind: "match_alert", subject: best.jobId, url: "/jobs" });
+
+      // The claim stays on a refusal: releasing it would write the in-app notice and push a second time.
+      const refusal = sendRefusal(emailResult);
+      if (refusal) {
+        summary.failed++;
+        logRefusal("proactive-match-alert", refusal);
+        if (refusal.quota) break;
+        continue;
+      }
 
       summary.sent++;
     } catch (err) {

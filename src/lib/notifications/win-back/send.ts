@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { unsubscribeHeaders } from "@/lib/email/unsubscribe";
 import { isFeatureEnabled } from "@/lib/flags/read";
 import { filterListablePostings, type RawScoredPosting } from "@/lib/digest/send";
@@ -104,14 +105,23 @@ export async function sendWinbackEmails(now: Date = new Date()): Promise<Winback
         unsubscribeToken: candidate.unsubscribeToken,
       });
 
-      await resend.emails.send({
-        from: "Farah at Talentrah <farah@talentrah.com>",
-        to: candidate.email,
-        subject: email.subject,
-        text: email.text,
-        html: email.html,
-        headers: unsubscribeHeaders(candidate.unsubscribeToken, "win_back_email"),
-      });
+      const refusal = sendRefusal(
+        await resend.emails.send({
+          from: "Farah at Talentrah <farah@talentrah.com>",
+          to: candidate.email,
+          subject: email.subject,
+          text: email.text,
+          html: email.html,
+          headers: unsubscribeHeaders(candidate.unsubscribeToken, "win_back_email"),
+        }),
+      );
+      if (refusal) {
+        // Not stamped, so a later run tries again.
+        summary.failed++;
+        logRefusal("win-back", refusal);
+        if (refusal.quota) break;
+        continue;
+      }
 
       // Stamped only after a successful send — same reasoning as the digest's
       // own `digest_last_sent_at`: a failure here retries on the next run

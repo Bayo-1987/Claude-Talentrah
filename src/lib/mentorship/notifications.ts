@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { fullVisibleName } from "@/lib/profile/name";
 import { absoluteUrl } from "@/lib/seo/site";
 import { emailButton, emailParagraph, escEmail, renderBrandedEmail } from "@/lib/email/layout";
@@ -323,7 +324,8 @@ export async function runMentorshipSessionReminders(now: Date = new Date()): Pro
 
   for (const row of due ?? []) {
     try {
-      await processReminder(supabase, row.id, now, summary);
+      // On a quota refusal the run stops: the sessions left over keep reminder_sent_at null.
+      if (await processReminder(supabase, row.id, now, summary)) break;
     } catch (err) {
       summary.ok = false;
       summary.errors.push({ sessionId: row.id, message: err instanceof Error ? err.message : String(err) });
@@ -333,7 +335,8 @@ export async function runMentorshipSessionReminders(now: Date = new Date()): Pro
   return summary;
 }
 
-async function processReminder(supabase: ServiceClient, sessionId: string, now: Date, summary: SessionReminderSummary) {
+/** True when the email quota is reached and the run should stop. */
+async function processReminder(supabase: ServiceClient, sessionId: string, now: Date, summary: SessionReminderSummary): Promise<boolean> {
   /*
    * THE CLAIM, before anything is sent — same "lock first, send second" shape
    * proactive-match-alert/send.ts uses (see its own comment on why), and the
@@ -354,7 +357,7 @@ async function processReminder(supabase: ServiceClient, sessionId: string, now: 
     .select("id")
     .maybeSingle();
 
-  if (!claimed) return; // someone else's run already claimed this session, or its status changed underneath us
+  if (!claimed) return false; // someone else's run already claimed this session, or its status changed underneath us
 
   const resolved = await loadSession(supabase, sessionId);
   if (!resolved) {
@@ -364,7 +367,7 @@ async function processReminder(supabase: ServiceClient, sessionId: string, now: 
     // rather than silently counted as sent.
     console.error(`[mentorship-session-reminders] session ${sessionId} claimed but not notifiable (missing meeting_link or party email)`);
     summary.failed++;
-    return;
+    return false;
   }
   const { ctx, mentorId, menteeId } = resolved;
 
@@ -375,7 +378,7 @@ async function processReminder(supabase: ServiceClient, sessionId: string, now: 
   if (!resend) {
     console.error("[mentorship-session-reminders] RESEND_API_KEY is not set — reminder email not sent, in-app notice still written");
     summary.sent++; // the in-app notice is a real, delivered reminder even without email
-    return;
+    return false;
   }
 
   const invite = buildSessionInvite(ctx);
@@ -383,24 +386,35 @@ async function processReminder(supabase: ServiceClient, sessionId: string, now: 
     { filename: invite.filename, content: Buffer.from(invite.icsContent, "utf8"), contentType: "text/calendar; charset=utf-8; method=REQUEST" },
   ];
 
+  // The claim stays whatever happens here: releasing it would write the in-app notices a second time.
   let anySucceeded = false;
+  let quotaReached = false;
   for (const recipient of ["mentor", "mentee"] as const) {
     const to = recipient === "mentor" ? ctx.mentor.email : ctx.mentee.email;
     const email = buildSessionReminderEmail(ctx, recipient);
     try {
-      await resend.emails.send({
-        from: "Talentrah Mentorship <mentorship@talentrah.com>",
-        to,
-        subject: email.subject,
-        text: email.text,
-        html: email.html,
-        attachments,
-      });
-      anySucceeded = true;
+      const refusal = sendRefusal(
+        await resend.emails.send({
+          from: "Talentrah Mentorship <mentorship@talentrah.com>",
+          to,
+          subject: email.subject,
+          text: email.text,
+          html: email.html,
+          attachments,
+        }),
+      );
+      if (!refusal) {
+        anySucceeded = true;
+        continue;
+      }
+      logRefusal("mentorship-session-reminders", refusal);
+      quotaReached = refusal.quota;
+      if (quotaReached) break;
     } catch (err) {
       console.error(`[mentorship-session-reminders] reminder email to ${recipient} failed for session ${sessionId}:`, err);
     }
   }
   if (anySucceeded) summary.sent++;
   else summary.failed++;
+  return quotaReached;
 }

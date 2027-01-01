@@ -43,7 +43,8 @@ export function ConfirmDeletionPanel({
         )}
         {state.adWalletBalanceNgn ? <AdWalletNotice balanceNgn={state.adWalletBalanceNgn} /> : null}
         <p className="font-body text-[14px] text-ink-soft">
-          If you change your mind, sign in before then and choose to restore it. We&rsquo;ve emailed you the same details.
+          If you change your mind, sign in before then and choose to restore it.
+          {state.emailSent !== false && " We\u2019ve emailed you the same details."}
         </p>
         <Link href="/" prefetch={false} className="font-body text-[14px] text-rust underline">
           Back to the home page

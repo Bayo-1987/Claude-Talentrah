@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { unsubscribeHeaders } from "@/lib/email/unsubscribe";
 import { isFeatureEnabled } from "@/lib/flags/read";
 import { buildDigestEmail } from "./template";
@@ -112,15 +113,24 @@ export async function sendJobMatchDigest(now: Date = new Date()): Promise<Digest
         unsubscribeToken: recipient.unsubscribe_token,
       });
 
-      await resend.emails.send({
-        from: "Farah at Talentrah <farah@talentrah.com>",
-        to: profile.email,
-        subject: email.subject,
-        text: email.text,
-        html: email.html,
-        // One-click unsubscribe, which Gmail and Yahoo require of bulk senders. Without it a digest is far likelier to be marked spam than unsubscribed, and that damages every other email we send.
-        headers: unsubscribeHeaders(recipient.unsubscribe_token, "job_match_digest"),
-      });
+      const refusal = sendRefusal(
+        await resend.emails.send({
+          from: "Farah at Talentrah <farah@talentrah.com>",
+          to: profile.email,
+          subject: email.subject,
+          text: email.text,
+          html: email.html,
+          // One-click unsubscribe, which Gmail and Yahoo require of bulk senders. Without it a digest is far likelier to be marked spam than unsubscribed, and that damages every other email we send.
+          headers: unsubscribeHeaders(recipient.unsubscribe_token, "job_match_digest"),
+        }),
+      );
+      if (refusal) {
+        // Not stamped, so a later run tries again.
+        summary.failed++;
+        logRefusal("digest", refusal);
+        if (refusal.quota) break;
+        continue;
+      }
 
       // Stamped only after a successful send, so a failure retries next run
       // rather than being silently skipped for a week.
