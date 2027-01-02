@@ -17,6 +17,7 @@ export function sendRefusal(result: { error?: { name?: string } | null } | null 
   return { name, quota: QUOTA_ERRORS.has(name) };
 }
 
-export function logRefusal(tag: string, refusal: SendRefusal): void {
-  console.error(`[${tag}] send refused: ${refusal.name}${refusal.quota ? " (quota reached, stopping this run)" : ""}`);
+/** `onQuota` says what the caller does about a quota, for the log line. */
+export function logRefusal(tag: string, refusal: SendRefusal, onQuota = "stopping this run"): void {
+  console.error(`[${tag}] send refused: ${refusal.name}${refusal.quota ? ` (quota reached, ${onQuota})` : ""}`);
 }

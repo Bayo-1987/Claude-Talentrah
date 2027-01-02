@@ -391,12 +391,35 @@ describe("proactive match alert (claim and in-app notice written before the send
     expect(fake.push).toBe(3);
   });
 
-  it("stops at a quota without claiming the remaining people", async () => {
+  it.each([
+    { where: "the first person", outcomes: ["daily_quota_exceeded"], calls: 1, sent: 0 },
+    { where: "a later person", outcomes: ["ok", "daily_quota_exceeded"], calls: 2, sent: 1 },
+    { where: "the first person, monthly", outcomes: ["monthly_quota_exceeded"], calls: 1, sent: 0 },
+  ])("on a quota refusal at $where stops emailing and still alerts everyone else", async ({ outcomes, calls, sent }) => {
     seed();
-    fake.outcomes = ["ok", "daily_quota_exceeded"];
-    expect(await run()).toMatchObject({ sent: 1, failed: 1 });
-    expect(opsOn("proactive_match_alerts", "insert")).toHaveLength(2);
-    expect(fake.sends).toHaveLength(2);
+    fake.outcomes = outcomes;
+    expect(await run()).toMatchObject({ consideredCandidates: 3, sent, failed: 3 - sent });
+    expect(fake.sends).toHaveLength(calls);
+    expect(opsOn("proactive_match_alerts", "insert")).toHaveLength(3);
+    expect(opsOn("user_notifications", "insert")).toHaveLength(3);
+    expect(fake.push).toBe(3);
+    expect(logged.join("\n")).toContain(outcomes.at(-1));
+    expect(logged.join("\n")).not.toContain("example.test");
+  });
+
+  it("goes on emailing after a refusal that is not a quota", async () => {
+    seed();
+    fake.outcomes = ["rate_limit_exceeded"];
+    expect(await run()).toMatchObject({ sent: 2, failed: 1 });
+    expect(fake.sends).toHaveLength(3);
+  });
+
+  it("treats a thrown send as before: no push for that person, and the run goes on", async () => {
+    seed();
+    fake.outcomes = ["ok", "throw"];
+    expect(await run()).toMatchObject({ sent: 2, failed: 1 });
+    expect(fake.sends).toHaveLength(3);
+    expect(fake.push).toBe(2);
   });
 });
 
@@ -471,15 +494,31 @@ describe("mentorship session reminder (claimed and written in-app before the sen
     fake.outcomes = ["ok", "ok", "validation_error", "validation_error"];
     expect(await runMentorshipSessionReminders(NOW)).toMatchObject({ sent: 2, failed: 1 });
     expect(claimed()).toEqual(["s1", "s2", "s3"]);
+    expect(fake.sends).toHaveLength(6);
     expect(logged.join("\n")).not.toContain("example.test");
   });
 
-  it("stops at a quota without claiming the remaining sessions", async () => {
+  it.each([
+    { where: "the first email", outcomes: ["daily_quota_exceeded"], calls: 1, sent: 0 },
+    { where: "a later session's first email", outcomes: ["ok", "ok", "daily_quota_exceeded"], calls: 3, sent: 1 },
+    { where: "a later session's second email", outcomes: ["ok", "ok", "ok", "daily_quota_exceeded"], calls: 4, sent: 2 },
+    { where: "the first email, monthly", outcomes: ["monthly_quota_exceeded"], calls: 1, sent: 0 },
+  ])("on a quota refusal at $where stops emailing and still reminds every session in the app", async ({ outcomes, calls, sent }) => {
     seed();
-    fake.outcomes = ["ok", "ok", "daily_quota_exceeded"];
-    expect(await runMentorshipSessionReminders(NOW)).toMatchObject({ sent: 1, failed: 1 });
-    expect(claimed()).toEqual(["s1", "s2"]);
-    expect(fake.sends).toHaveLength(3);
+    fake.outcomes = outcomes;
+    expect(await runMentorshipSessionReminders(NOW)).toMatchObject({ considered: 3, sent, failed: 3 - sent });
+    expect(fake.sends).toHaveLength(calls);
+    expect(claimed()).toEqual(["s1", "s2", "s3"]);
+    expect(opsOn("user_notifications", "insert")).toHaveLength(6);
+    expect(logged.join("\n")).toContain(outcomes.at(-1));
+    expect(logged.join("\n")).not.toContain("example.test");
+  });
+
+  it("goes on to the second party after a thrown send", async () => {
+    seed();
+    fake.outcomes = ["throw"];
+    expect(await runMentorshipSessionReminders(NOW)).toMatchObject({ sent: 3, failed: 0 });
+    expect(fake.sends).toHaveLength(6);
   });
 });
 
