@@ -8,6 +8,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+// The panel's finished state comes from useActionState; a test can hand it one.
+const actionState = vi.hoisted(() => ({ value: undefined as unknown }));
+vi.mock("react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("react")>();
+  return { ...real, useActionState: ((action: never, initial: never) => (actionState.value === undefined ? real.useActionState(action, initial) : [actionState.value, () => {}, false])) as typeof real.useActionState };
+});
+
 vi.mock("@/lib/account-deletion/actions", () => ({
   requestAccountDeletionAction: vi.fn(),
   confirmAccountDeletionAction: vi.fn(),
@@ -85,6 +92,26 @@ describe("ConfirmDeletionPanel", () => {
   it("repeats the postings that will be closed", () => {
     const markup = renderToStaticMarkup(<ConfirmDeletionPanel token={"ab".repeat(32)} creditsBalance={0} postingsToClose={[{ id: "p1", title: "Staff Engineer", organization: "Acme" }]} adWalletBalanceNgn={0} />);
     expect(text(markup)).toContain("Staff Engineer");
+  });
+});
+
+describe("ConfirmDeletionPanel, once scheduled", () => {
+  const done = (emailSent: boolean) => {
+    actionState.value = { status: "done", error: null, hardDeleteAfter: "2026-11-01T12:00:00Z", emailSent };
+    try {
+      return text(renderToStaticMarkup(<ConfirmDeletionPanel token={"ab".repeat(32)} creditsBalance={0} postingsToClose={[]} adWalletBalanceNgn={0} />));
+    } finally {
+      actionState.value = undefined;
+    }
+  };
+
+  it("says the details were emailed when they were", () => {
+    expect(done(true)).toMatch(/emailed you the same details/);
+  });
+
+  it("does not say so when the email was not accepted", () => {
+    expect(done(false)).toMatch(/scheduled for deletion/);
+    expect(done(false)).not.toMatch(/emailed/);
   });
 });
 

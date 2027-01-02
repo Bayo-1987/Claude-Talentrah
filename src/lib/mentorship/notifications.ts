@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { fullVisibleName } from "@/lib/profile/name";
 import { absoluteUrl } from "@/lib/seo/site";
 import { emailButton, emailParagraph, escEmail, renderBrandedEmail } from "@/lib/email/layout";
@@ -321,9 +322,12 @@ export async function runMentorshipSessionReminders(now: Date = new Date()): Pro
 
   summary.considered = due?.length ?? 0;
 
+  // Set by a daily or monthly quota refusal: nothing more is emailed in this run. The claims and the in-app notices still happen.
+  const mail = { quotaReached: false };
+
   for (const row of due ?? []) {
     try {
-      await processReminder(supabase, row.id, now, summary);
+      await processReminder(supabase, row.id, now, summary, mail);
     } catch (err) {
       summary.ok = false;
       summary.errors.push({ sessionId: row.id, message: err instanceof Error ? err.message : String(err) });
@@ -333,7 +337,13 @@ export async function runMentorshipSessionReminders(now: Date = new Date()): Pro
   return summary;
 }
 
-async function processReminder(supabase: ServiceClient, sessionId: string, now: Date, summary: SessionReminderSummary) {
+async function processReminder(
+  supabase: ServiceClient,
+  sessionId: string,
+  now: Date,
+  summary: SessionReminderSummary,
+  mail: { quotaReached: boolean },
+) {
   /*
    * THE CLAIM, before anything is sent — same "lock first, send second" shape
    * proactive-match-alert/send.ts uses (see its own comment on why), and the
@@ -378,25 +388,41 @@ async function processReminder(supabase: ServiceClient, sessionId: string, now: 
     return;
   }
 
+  if (mail.quotaReached) {
+    summary.failed++;
+    return;
+  }
+
   const invite = buildSessionInvite(ctx);
   const attachments = [
     { filename: invite.filename, content: Buffer.from(invite.icsContent, "utf8"), contentType: "text/calendar; charset=utf-8; method=REQUEST" },
   ];
 
+  // The claim stays whatever happens here: releasing it would write the in-app notices a second time.
   let anySucceeded = false;
   for (const recipient of ["mentor", "mentee"] as const) {
     const to = recipient === "mentor" ? ctx.mentor.email : ctx.mentee.email;
     const email = buildSessionReminderEmail(ctx, recipient);
     try {
-      await resend.emails.send({
-        from: "Talentrah Mentorship <mentorship@talentrah.com>",
-        to,
-        subject: email.subject,
-        text: email.text,
-        html: email.html,
-        attachments,
-      });
-      anySucceeded = true;
+      const refusal = sendRefusal(
+        await resend.emails.send({
+          from: "Talentrah Mentorship <mentorship@talentrah.com>",
+          to,
+          subject: email.subject,
+          text: email.text,
+          html: email.html,
+          attachments,
+        }),
+      );
+      if (!refusal) {
+        anySucceeded = true;
+        continue;
+      }
+      logRefusal("mentorship-session-reminders", refusal, "no more emails this run");
+      if (refusal.quota) {
+        mail.quotaReached = true;
+        break;
+      }
     } catch (err) {
       console.error(`[mentorship-session-reminders] reminder email to ${recipient} failed for session ${sessionId}:`, err);
     }

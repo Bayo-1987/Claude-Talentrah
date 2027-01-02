@@ -31,6 +31,8 @@ export type DeletionConfirmReason =
   | "failed";
 
 export interface DeletionConfirmState {
+  /** Set once scheduled: whether the provider accepted the "scheduled" email. */
+  emailSent?: boolean;
   status: "idle" | "done" | "error";
   error: string | null;
   reason?: DeletionConfirmReason;

@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { sendRefusal } from "@/lib/email/send-refusal";
 import { buildContactRequestNoticeEmail, buildContactApprovedEmail } from "./contact-email";
 
 /**
@@ -157,13 +158,16 @@ export async function runTalentDirectoryContactResponse(
             candidateName,
             candidateEmail: candidate.email,
           });
-          await resend.emails.send({
-            from: "Talentrah <notifications@talentrah.com>",
-            to: employer.email,
-            subject: email.subject,
-            text: email.text,
-            html: email.html,
-          });
+          const refusal = sendRefusal(
+            await resend.emails.send({
+              from: "Talentrah <notifications@talentrah.com>",
+              to: employer.email,
+              subject: email.subject,
+              text: email.text,
+              html: email.html,
+            }),
+          );
+          if (refusal) console.error(`[talent-directory-contact] approval reveal email refused: ${refusal.name}`);
         }
       }
     } catch (err) {

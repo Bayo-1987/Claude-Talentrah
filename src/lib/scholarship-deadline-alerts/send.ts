@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { unsubscribeHeaders } from "@/lib/email/unsubscribe";
 import { isFeatureEnabled } from "@/lib/flags/read";
 import { buildScholarshipDeadlineEmail } from "./template";
@@ -150,14 +151,23 @@ export async function sendScholarshipDeadlineAlerts(
         unsubscribeToken: pref.unsubscribe_token,
       });
 
-      await resend.emails.send({
-        from: "Talentrah <notifications@talentrah.com>",
-        to: candidate.email,
-        subject: email.subject,
-        text: email.text,
-        html: email.html,
-        headers: unsubscribeHeaders(pref.unsubscribe_token, "scholarship_deadline_alert"),
-      });
+      const refusal = sendRefusal(
+        await resend.emails.send({
+          from: "Talentrah <notifications@talentrah.com>",
+          to: candidate.email,
+          subject: email.subject,
+          text: email.text,
+          html: email.html,
+          headers: unsubscribeHeaders(pref.unsubscribe_token, "scholarship_deadline_alert"),
+        }),
+      );
+      if (refusal) {
+        // Not stamped, so a later run tries again.
+        summary.failed++;
+        logRefusal("scholarship-deadline-alerts", refusal);
+        if (refusal.quota) break;
+        continue;
+      }
 
       // Stamped only after a successful send, so a failure retries next run
       // rather than being silently skipped forever.

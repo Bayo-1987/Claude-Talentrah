@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { isFeatureEnabled } from "@/lib/flags/read";
 import { buildAutoApplyDigestEmail } from "./template";
 import { selectAutoApplyDigestSummary, type AutoApplyQueueEntryLike } from "./select";
@@ -127,13 +128,22 @@ export async function sendAutoApplyDigest(now: Date = new Date()): Promise<AutoA
 
       const email = buildAutoApplyDigestEmail(summaryForUser, profile.first_name);
 
-      await resend.emails.send({
-        from: "Farah at Talentrah <farah@talentrah.com>",
-        to: profile.email,
-        subject: email.subject,
-        text: email.text,
-        html: email.html,
-      });
+      const refusal = sendRefusal(
+        await resend.emails.send({
+          from: "Farah at Talentrah <farah@talentrah.com>",
+          to: profile.email,
+          subject: email.subject,
+          text: email.text,
+          html: email.html,
+        }),
+      );
+      if (refusal) {
+        // Not stamped, so a later run tries again.
+        summary.failed++;
+        logRefusal("auto-apply-digest", refusal);
+        if (refusal.quota) break;
+        continue;
+      }
 
       const { error: stampError } = await supabase
         .from("email_preferences")

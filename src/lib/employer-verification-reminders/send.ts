@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { absoluteUrl } from "@/lib/seo/site";
 import { emailButton, emailParagraph, escEmail, renderBrandedEmail } from "@/lib/email/layout";
 import { dueVerificationReminder } from "./due";
@@ -147,13 +148,22 @@ export async function sendVerificationReminders(
 
     try {
       const email = buildReminderEmail({ orgName: org.name, firstName: creator.first_name, due });
-      await resend.emails.send({
-        from: "Talentrah <notifications@talentrah.com>",
-        to: creator.email,
-        subject: email.subject,
-        text: email.text,
-        html: email.html,
-      });
+      const refusal = sendRefusal(
+        await resend.emails.send({
+          from: "Talentrah <notifications@talentrah.com>",
+          to: creator.email,
+          subject: email.subject,
+          text: email.text,
+          html: email.html,
+        }),
+      );
+      if (refusal) {
+        // Not stamped, so a later run tries again.
+        summary.failed++;
+        logRefusal("verification-reminders", refusal);
+        if (refusal.quota) break;
+        continue;
+      }
 
       const stampPayload =
         due === "48h"

@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { absoluteUrl } from "@/lib/seo/site";
 import { buildReferralRewardEmail, buildReferralRewardInApp } from "./template";
 
@@ -50,9 +51,10 @@ interface SendReferralRewardNotificationParams {
   reason: "signup" | "activation";
 }
 
+/** Resolves to how the provider refused the email, or to nothing. A thrown error is logged here and resolves to nothing. Never throws. */
 export async function sendReferralRewardNotification(
   params: SendReferralRewardNotificationParams,
-): Promise<void> {
+): Promise<"email_failed" | "quota_reached" | void> {
   const { referrerId, referredUserId, creditsGranted, reason } = params;
   const supabase = createServiceRoleClient();
 
@@ -124,13 +126,19 @@ export async function sendReferralRewardNotification(
     });
 
     try {
-      await resend.emails.send({
-        from: "Farah at Talentrah <farah@talentrah.com>",
-        to: referrer.email,
-        subject: email.subject,
-        text: email.text,
-        html: email.html,
-      });
+      const refusal = sendRefusal(
+        await resend.emails.send({
+          from: "Farah at Talentrah <farah@talentrah.com>",
+          to: referrer.email,
+          subject: email.subject,
+          text: email.text,
+          html: email.html,
+        }),
+      );
+      if (refusal) {
+        logRefusal("referral-reward-notification", refusal);
+        return refusal.quota ? "quota_reached" : "email_failed";
+      }
     } catch (err) {
       console.error(`[referral-reward-notification] email send failed for ${referrerId}:`, err);
     }

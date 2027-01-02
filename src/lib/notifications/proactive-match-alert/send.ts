@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { unsubscribeHeaders } from "@/lib/email/unsubscribe";
 import { isFeatureEnabled } from "@/lib/flags/read";
 import { computeMatchScore } from "@/lib/matching/score";
@@ -104,6 +105,9 @@ export async function sendProactiveMatchAlerts(
     consideredCandidates: candidates.length,
   };
 
+  // Set by a daily or monthly quota refusal: nobody else is emailed in this run. The claim, the in-app notice and the push still happen.
+  let quotaReached = false;
+
   for (const candidate of candidates) {
     if (!candidateIsEligible(candidate, now)) continue;
 
@@ -161,25 +165,38 @@ export async function sendProactiveMatchAlerts(
         console.error("[proactive-match-alert] in-app notification write failed:", notifError.message);
       }
 
-      const email = buildProactiveAlertEmail({
-        firstName: candidate.firstName,
-        job: best,
-        unsubscribeToken: candidate.unsubscribeToken,
-      });
-      await resend.emails.send({
-        from: "Farah at Talentrah <farah@talentrah.com>",
-        to: candidate.email,
-        subject: email.subject,
-        text: email.text,
-        html: email.html,
-        headers: unsubscribeHeaders(candidate.unsubscribeToken, "proactive_match_alert"),
-      });
+      let emailed = false;
+      if (!quotaReached) {
+        const email = buildProactiveAlertEmail({
+          firstName: candidate.firstName,
+          job: best,
+          unsubscribeToken: candidate.unsubscribeToken,
+        });
+        const refusal = sendRefusal(
+          await resend.emails.send({
+            from: "Farah at Talentrah <farah@talentrah.com>",
+            to: candidate.email,
+            subject: email.subject,
+            text: email.text,
+            html: email.html,
+            headers: unsubscribeHeaders(candidate.unsubscribeToken, "proactive_match_alert"),
+          }),
+        );
+        if (refusal) {
+          logRefusal("proactive-match-alert", refusal, "no more emails this run");
+          quotaReached = refusal.quota;
+        } else {
+          emailed = true;
+        }
+      }
 
       // The push channel (U5). Only `best` gets here: the one Excellent, sufficiently screenable match the selection returned. Gated and generic (no score, no digit), and a push that cannot go never
       // turns a sent alert into a failed one.
       await pushIfAllowed(realPushGateDeps(supabase), { userId: candidate.userId, kind: "match_alert", subject: best.jobId, url: "/jobs" });
 
-      summary.sent++;
+      // The claim stays when nothing was emailed: releasing it would write the in-app notice and push a second time.
+      if (emailed) summary.sent++;
+      else summary.failed++;
     } catch (err) {
       summary.failed++;
       console.error("[proactive-match-alert] failed for", candidate.userId, err);

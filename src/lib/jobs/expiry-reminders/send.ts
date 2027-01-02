@@ -1,6 +1,7 @@
 import "server-only";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { getResendClient } from "@/lib/resend/client";
+import { logRefusal, sendRefusal } from "@/lib/email/send-refusal";
 import { absoluteUrl } from "@/lib/seo/site";
 import {
   selectEmailableRecipients,
@@ -175,6 +176,9 @@ export async function sendExpiryReminders(now: Date = new Date()): Promise<Expir
       if (error) console.error(`[expiry-reminders] could not release claim for ${posting.job_posting_id}:`, error.message);
     };
 
+    let accepted = 0;
+    let quotaReached = false;
+
     try {
       const extendUrl = absoluteUrl(`/extend-posting/${token}`);
       const jobsUrl = absoluteUrl("/employer/jobs");
@@ -187,13 +191,35 @@ export async function sendExpiryReminders(now: Date = new Date()): Promise<Expir
           extendUrl,
           jobsUrl,
         });
-        await resend.emails.send({
-          from: "Talentrah <notifications@talentrah.com>",
-          to: recipient.email,
-          subject: email.subject,
-          text: email.text,
-          html: email.html,
-        });
+        try {
+          const refusal = sendRefusal(
+            await resend.emails.send({
+              from: "Talentrah <notifications@talentrah.com>",
+              to: recipient.email,
+              subject: email.subject,
+              text: email.text,
+              html: email.html,
+            }),
+          );
+          if (!refusal) {
+            accepted++;
+            continue;
+          }
+          logRefusal("expiry-reminders", refusal);
+          quotaReached = refusal.quota;
+          if (quotaReached) break;
+        } catch (err) {
+          console.error(`[expiry-reminders] send failed for ${posting.job_posting_id}:`, err);
+        }
+      }
+
+      if (accepted === 0) {
+        // Nobody has this link, so the claim is given back for the next run. Once one owner has it, the claim stays:
+        // releasing would mail them again and end the link they hold.
+        summary.failed++;
+        await release();
+        if (quotaReached) break;
+        continue;
       }
 
       // Unchecked, this is the bug this repo has hit before: a send that "succeeded" and was never recorded.
@@ -212,6 +238,7 @@ export async function sendExpiryReminders(now: Date = new Date()): Promise<Expir
       console.error(`[expiry-reminders] failed for ${posting.job_posting_id}:`, err);
       await release();
     }
+    if (quotaReached) break;
   }
 
   console.log(

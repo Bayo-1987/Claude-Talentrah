@@ -60,7 +60,7 @@ export default async function CandidateDetailPage({
         )}
         {contactStatus === "approved" && (
           <p className="border-[1.5px] border-ink bg-card px-3.5 py-2.5 text-[13.5px] text-green">
-            Approved — check your email for their contact details.
+            Approved — their contact details go to your email. If nothing has arrived, contact us.
           </p>
         )}
         {contactStatus === "declined" && (
